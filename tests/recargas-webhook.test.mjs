@@ -143,13 +143,17 @@ test('monto distinto y REVISION: incidencia sin asientos; EXPIRADA se recupera',
 test('vínculo: valida tipo, monto y alumno; inmutable', () => isolated(async (s) => {
   const { client: db } = s;
   const r = await nuevaRecarga(s, { monto: 3 });
-  const vincular = async (tipo, monto, debito) => {
+  const otro = randomUUID();
+  await db.query("INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ($1,$2,'R2','Alumno S')", [otro, s.escuela]);
+  const anticipoOtro = (await db.query("INSERT INTO cuenta_ledger(escuela_id,cooperativa_id,tipo,estudiante_id) VALUES ($1,$2,'ANTICIPO_ALUMNO',$3) RETURNING id",
+    [s.escuela, s.coop, otro])).rows[0].id;
+  const vincular = async (tipo, monto, debito, alumno = s.alumno, anticipo = s.c.anticipo) => {
     await db.query('BEGIN');
     try {
       const t = (await db.query(`INSERT INTO transaccion(escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
-        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [s.escuela, s.coop, s.alumno, tipo, randomUUID(), monto])).rows[0].id;
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [s.escuela, s.coop, alumno, tipo, randomUUID(), monto])).rows[0].id;
       await db.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
-        VALUES ($1,$2,$3,'DEBITO',$5),($1,$2,$4,'CREDITO',$5)`, [t, s.coop, debito, s.c.anticipo, monto]);
+        VALUES ($1,$2,$3,'DEBITO',$5),($1,$2,$4,'CREDITO',$5)`, [t, s.coop, debito, anticipo, monto]);
       await db.query("INSERT INTO acreditacion_recarga(recarga_id,cooperativa_id,transaccion_id,pey_transaction_id) VALUES ($1,$2,$3,'V')", [r, s.coop, t]);
       await db.query("UPDATE recarga SET status='PAGADA', pagada_en=now() WHERE id=$1", [r]);
       await db.query('COMMIT');
@@ -158,6 +162,7 @@ test('vínculo: valida tipo, monto y alumno; inmutable', () => isolated(async (s
   };
   assert.equal(await vincular('RECARGA_EFECTIVO', 3, s.c.caja), '23514');
   assert.equal(await vincular('RECARGA_CODI', 2, s.c.banco), '23514');
+  assert.equal(await vincular('RECARGA_CODI', 3, s.c.banco, otro, anticipoOtro), '23514', 'otro alumno');
   assert.equal(await vincular('RECARGA_CODI', 3, s.c.banco), 'ok');
   assert.equal(await codigo(db.query('DELETE FROM acreditacion_recarga')), '55000');
   assert.equal(await codigo(db.query("UPDATE acreditacion_recarga SET pey_transaction_id='W'")), '55000');
@@ -178,4 +183,8 @@ test('webhook: un evento por webhook-id, reproceso tras fallo y PROCESADO absorb
   assert.equal(await codigo(db.query("UPDATE webhook_evento SET resultado='DUPLICADO' WHERE webhook_id='msg_1'")), '55000');
   assert.equal(await codigo(db.query("UPDATE webhook_evento SET payload='{}' WHERE webhook_id='msg_1'")), '55000');
   assert.equal(await codigo(db.query('DELETE FROM webhook_evento')), '55000');
+  for (const extra of ["resultado='ACREDITADO'", 'procesado_en=now()']) {
+    assert.equal(await codigo(db.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload) VALUES ('msg_x','t','{}');
+      UPDATE webhook_evento SET ${extra} WHERE webhook_id='msg_x'`)), '23514', `PENDIENTE con ${extra}`);
+  }
 }));

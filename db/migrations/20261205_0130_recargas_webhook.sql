@@ -136,7 +136,8 @@ CREATE TABLE webhook_evento (
     intentos integer NOT NULL DEFAULT 0 CHECK (intentos >= 0),
     recibido_en timestamptz NOT NULL DEFAULT now(),
     procesado_en timestamptz,
-    CHECK ((estado = 'PROCESADO') = (resultado IS NOT NULL AND procesado_en IS NOT NULL))
+    CHECK ((estado = 'PENDIENTE' AND resultado IS NULL AND procesado_en IS NULL)
+        OR (estado = 'PROCESADO' AND resultado IS NOT NULL AND procesado_en IS NOT NULL))
 );
 CREATE INDEX webhook_pendiente_idx ON webhook_evento(recibido_en) WHERE estado = 'PENDIENTE';
 
