@@ -303,3 +303,7 @@ La migración `20261117_1440_cuentas_ledger.sql` crea solamente `CUENTA_LEDGER`,
 Toda cuenta nace con saldo cero. Los saldos usan bigint dentro de ±9,007,199,254,740,991 centavos y el anticipo no admite negativos; las cuentas generales pueden tener saldo negativo. Estos límites no sustituyen el tope por operación del contrato.
 
 Todavía no hay asientos, transacciones, reconstrucción ni protección frente a UPDATE directo del saldo: #44 debe añadirlos antes de consumir estas tablas para pagos. La concurrencia probada aquí es de altas de cuentas, no de cobros ni de idempotencia financiera. #44 y #6 permanecen abiertos.
+
+## 6. Intención y auditoría (#45, entrega 1)
+
+`20261205_0030_intencion_auditoria.sql` crea `INTENTO_OPERACION`, `AUDITORIA_RECHAZO` y `CONTEO_BLOQUEO` según el contrato del ledger (§1 y §4). La auditoría incluye `cooperativa_id` y `escuela_id` para las FKs compuestas. El índice de historial es `(estudiante_id, ocurrido_en DESC)`. `RECARGA` y `WEBHOOK_EVENTO` llegan en la entrega 2.
