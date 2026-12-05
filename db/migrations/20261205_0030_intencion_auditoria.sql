@@ -1,6 +1,8 @@
 -- #45 (entrega 1): registro de intención (idempotencia), auditoría de rechazos y conteo RF-18.
 -- Contrato: docs/contratos/ledger.md §1 y §4, reglas.md §5. Recargas y webhook siguen en #45 (entrega 2).
 BEGIN;
+-- Igual que #44: search_path del esquema destino con pg_temp al final (ver 20261125_2340).
+SELECT set_config('search_path', format('%I, pg_catalog, pg_temp', current_schema()), true);
 
 -- Vinculación permanente llave↔entrada. Sobrevive a cualquier rollback del dinero porque se
 -- inserta en su propia transacción corta, antes de la operación.
