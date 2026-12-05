@@ -76,6 +76,27 @@ class Roles(unittest.TestCase):
           INSERT INTO webhook_evento(webhook_id,tipo,payload) VALUES ('msg63','codi.qr.payment_received','{{}}');
           UPDATE webhook_evento SET estado='PROCESADO', resultado='INCIDENCIA', intentos=1, procesado_en=now() WHERE webhook_id='msg63';
           SELECT count(*) FROM acreditacion_recarga;""", 'nutripey_app')
+        # Acreditación CoDi completa como app: asientos, vínculo y PAGADA, validados al COMMIT.
+        b, n, r, t = (f'00000000-0000-0000-0000-0000000000{n}' for n in (15, 16, 17, 18))
+        self.sql(f"""INSERT INTO cuenta_ledger(id,escuela_id,cooperativa_id,estudiante_id,tipo) VALUES
+          ('{b}','{e}','{c}',NULL,'BANCO'), ('{n}','{e}','{c}','{a}','ANTICIPO_ALUMNO');""", 'nutripey_app')
+        acreditar = f"""
+          BEGIN;
+          SELECT id FROM recarga WHERE id='{r}' FOR UPDATE;
+          SELECT id FROM cuenta_ledger WHERE id IN ('{b}','{n}') ORDER BY id FOR UPDATE;
+          INSERT INTO transaccion(id,escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
+            VALUES ('{t}','{e}','{c}','{a}','RECARGA_CODI','tx64',1);
+          INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
+            VALUES ('{t}','{c}','{b}','DEBITO',1), ('{t}','{c}','{n}','CREDITO',1);
+          INSERT INTO acreditacion_recarga(recarga_id,cooperativa_id,transaccion_id,pey_transaction_id) VALUES ('{r}','{c}','{t}','tx64');
+          UPDATE recarga SET status='PAGADA', pagada_en=now() WHERE id='{r}';
+          COMMIT;"""
+        self.sql(f"""INSERT INTO recarga(id,escuela_id,cooperativa_id,estudiante_id,metodo,monto_centavos,pey_codi_qr_id,expira_en)
+          VALUES ('{r}','{e}','{c}','{a}','CODI_QR',1,'qr64',now()+interval '10 minutes');""" + acreditar, 'nutripey_app')
+        self.assertEqual(self.sql(f"SELECT saldo_centavos FROM cuenta_ledger WHERE id='{n}'").stdout.strip(), '1')
+        repetida = self.sql('\\set VERBOSITY sqlstate\n' + acreditar, 'nutripey_app', ok=False)
+        self.assertIn('23505', repetida.stderr, 'el mismo pago no acredita dos veces')
+        self.assertEqual(self.sql(f"SELECT saldo_centavos FROM cuenta_ledger WHERE id='{n}'").stdout.strip(), '1')
         for attack in ["INSERT INTO recarga(created_at) VALUES (now())", "INSERT INTO webhook_evento(recibido_en) VALUES (now())",
                        "INSERT INTO conteo_bloqueo(n) VALUES (100)", "UPDATE intento_operacion SET hash_entrada=NULL",
                        'DELETE FROM webhook_evento', 'TRUNCATE recarga CASCADE']:
