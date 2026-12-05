@@ -1,6 +1,9 @@
 -- #44 (entrega 2): transacciones, asientos e invariantes contables.
 -- Idempotencia con hash/resultado, recargas, eventos y auditoría siguen en #45.
 BEGIN;
+-- Las funciones guardan este search_path (FROM CURRENT): esquema destino, pg_catalog y pg_temp al
+-- final, sin "$user", para que una tabla temporal o un esquema ajeno no suplanten al ledger.
+SELECT set_config('search_path', format('%I, pg_catalog, pg_temp', current_schema()), true);
 
 ALTER TABLE cuenta_ledger ADD CONSTRAINT cuenta_cooperativa_unica UNIQUE (id, cooperativa_id);
 

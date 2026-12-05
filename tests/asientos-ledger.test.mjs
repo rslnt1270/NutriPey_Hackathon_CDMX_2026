@@ -210,3 +210,22 @@ test('asientos: un trigger ajeno no puede crear saldo sin asientos', async () =>
   assert.equal(await saldo(client, c.anticipo), '100');
   await verificarLibros(client);
 }));
+
+test('asientos: un rol sin ser dueño no evade triggers con una tabla temporal homónima', async () => isolated(async ({ client, schema, escuela, coop, alumno, c }) => {
+  const rol = 'ataque_' + schema;
+  await client.query(`CREATE ROLE ${rol} NOLOGIN; GRANT USAGE ON SCHEMA ${schema} TO ${rol};
+    GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ${schema} TO ${rol}; GRANT TEMP ON DATABASE nutripey_test TO ${rol};`);
+  try {
+    await client.query(`SET ROLE ${rol}; CREATE TEMP TABLE asiento_contable(transaccion_id uuid, cuenta_ledger_id uuid, tipo_asiento text, monto_centavos bigint)`);
+    await client.query("INSERT INTO pg_temp.asiento_contable VALUES (NULL,$1,'CREDITO',7777)", [c.anticipo]);
+    await assert.rejects(client.query('UPDATE cuenta_ledger SET saldo_centavos=7777 WHERE id=$1', [c.anticipo]), { code: '55000' });
+    const t = randomUUID();
+    await client.query("INSERT INTO pg_temp.asiento_contable VALUES ($1,$2,'DEBITO',500),($1,$3,'CREDITO',500)", [t, c.banco, c.anticipo]);
+    await client.query('BEGIN');
+    await client.query("INSERT INTO transaccion(id,escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos) VALUES ($1,$2,$3,$4,'RECARGA_CODI','t',500)", [t, escuela, coop, alumno]);
+    await client.query(`INSERT INTO ${schema}.asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos) VALUES ($1,$2,$3,'CREDITO',500)`, [t, coop, c.anticipo]);
+    await assert.rejects(client.query('COMMIT'), { code: '23514' });
+  } finally { await client.query(`ROLLBACK; RESET ROLE; DROP OWNED BY ${rol}; DROP ROLE ${rol}`); }
+  assert.equal(await saldo(client, c.anticipo), '0');
+  await verificarLibros(client);
+}));
