@@ -47,7 +47,15 @@ diario y la ventana de anulación) y convierte únicamente `aplicar_asientos()` 
 SECURITY DEFINER. Todas las funciones quedan con `pg_catalog,public,pg_temp`; app no
 puede crear objetos en public ni tablas temporales en la base de NutriPey. EXECUTE
 público se revoca y los privilegios por defecto de `nutripey_migracion` se limpian:
-una tabla nueva no da acceso a la app hasta declarar sus grants aquí. No se permite UPDATE,
+una tabla nueva no da acceso a la app hasta declarar sus grants aquí.
+Las tablas de #45 (intención, auditoría, conteo, recargas, acreditación, incidencias y
+webhook) reciben SELECT e INSERT/UPDATE por columnas cuando existen; nunca DELETE ni
+TRUNCATE. Las columnas de reloj con valor por defecto (`created_at`, `updated_at`,
+`recibido_en`) las fija la BD. La app sí escribe `ocurrido_en` (instante de evaluación
+del rechazo), `procesado_en` del webhook y `pagada_en` de la recarga: no tienen valor por
+defecto y los triggers solo impiden cambiarlas después, no fijan su reloj.
+Si queda una tabla de `public` sin SELECT para la app, el script aborta y nombra la tabla.
+Para probar con migraciones aún sin fusionar: `LEDGER_MIGRATION=a.sql:b.sql`. No se permite UPDATE,
 DELETE o TRUNCATE de asientos/transacciones ni UPDATE de saldo.
 
 Con #57 se concede UPDATE únicamente de `cuenta_ledger.id` porque PostgreSQL lo
