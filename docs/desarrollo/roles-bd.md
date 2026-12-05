@@ -41,10 +41,13 @@ superusuario, BYPASSRLS, creación de roles/BD, membresías ni propiedad del esq
 El script no modifica migraciones fusionadas. Transfiere los objetos de `public`
 en esta base dedicada; no usar en una base compartida con otra aplicación.
 Si falta #57, permite consulta y alta de cuentas con saldo cero, sin movimientos.
-Tras aplicar #57, reaplicar el script habilita INSERT/SELECT de transacciones y
-asientos y convierte únicamente `aplicar_asientos()` en SECURITY DEFINER.
-Todas las funciones quedan con `pg_catalog,public,pg_temp`; app no puede crear
-objetos en public ni temporales. EXECUTE público se revoca. No se permite UPDATE,
+Tras aplicar #57, reaplicar el script habilita SELECT e INSERT por columnas de
+transacciones y asientos (sin `created_at`, que fija el reloj de la BD para el tope
+diario y la ventana de anulación) y convierte únicamente `aplicar_asientos()` en
+SECURITY DEFINER. Todas las funciones quedan con `pg_catalog,public,pg_temp`; app no
+puede crear objetos en public ni tablas temporales en la base de NutriPey. EXECUTE
+público se revoca y los privilegios por defecto de `nutripey_migracion` se limpian:
+una tabla nueva no da acceso a la app hasta declarar sus grants aquí. No se permite UPDATE,
 DELETE o TRUNCATE de asientos/transacciones ni UPDATE de saldo.
 
 Con #57 se concede UPDATE únicamente de `cuenta_ledger.id` porque PostgreSQL lo

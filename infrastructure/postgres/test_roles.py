@@ -107,6 +107,15 @@ class Roles(unittest.TestCase):
         self.assertNotEqual(self.sql('SELECT * FROM public.prueba_futura', 'nutripey_app', ok=False).returncode, 0)
         self.sql('DROP TABLE public.prueba_futura', 'nutripey_migracion')
 
+    def test_privilegios_por_defecto_revocados(self):
+        self.sql('ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO nutripey_app', 'nutripey_migracion')
+        self.sql((ROOT / 'infrastructure/postgres/roles.sql').read_text())
+        self.sql('CREATE TABLE public.prueba_defecto(id int)', 'nutripey_migracion')
+        try:
+            self.assertNotEqual(self.sql('SELECT * FROM public.prueba_defecto', 'nutripey_app', ok=False).returncode, 0)
+        finally:
+            self.sql('DROP TABLE public.prueba_defecto', 'nutripey_migracion')
+
     def test_ataques_rechazados(self):
         attacks = ["SET session_replication_role=replica", 'ALTER TABLE cuenta_ledger DISABLE TRIGGER ALL',
                    'TRUNCATE cuenta_ledger CASCADE', 'UPDATE cuenta_ledger SET saldo_centavos=1',
@@ -116,7 +125,9 @@ class Roles(unittest.TestCase):
         if self.ledger:
             attacks += ['UPDATE asiento_contable SET monto_centavos=1', 'DELETE FROM asiento_contable',
                         'TRUNCATE asiento_contable', 'UPDATE transaccion SET monto_centavos=1',
-                        'DELETE FROM transaccion', 'ALTER TABLE asiento_contable DISABLE TRIGGER ALL']
+                        'DELETE FROM transaccion', 'ALTER TABLE asiento_contable DISABLE TRIGGER ALL',
+                        'INSERT INTO transaccion(created_at) VALUES (now())',
+                        'INSERT INTO asiento_contable(created_at) VALUES (now())']
         for attack in attacks:
             with self.subTest(sql=attack):
                 p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
