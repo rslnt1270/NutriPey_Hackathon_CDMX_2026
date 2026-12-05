@@ -68,4 +68,38 @@ BEGIN
         GRANT UPDATE (id) ON public.cuenta_ledger TO nutripey_app;
     END IF;
 END $$;
+-- #45: grants por columna; las columnas de reloj (created_at, updated_at, recibido_en) las fija la BD.
+-- ocurrido_en sí lo escribe la app: es el instante de evaluación del rechazo (contrato §1, paso 4).
+DO $$
+DECLARE g record;
+BEGIN
+    FOR g IN SELECT * FROM (VALUES
+        ('intento_operacion', 'SELECT, INSERT (id, cooperativa_id, operacion, llave, hash_entrada),
+            UPDATE (estado, evaluaciones, ultimo_motivo, resultado, transaccion_id)'),
+        ('auditoria_rechazo', 'SELECT, INSERT (id, intento_id, cooperativa_id, escuela_id, estudiante_id, motivo,
+            reglas, productos, ocurrido_en)'),
+        ('conteo_bloqueo', 'SELECT, INSERT (cooperativa_id, fecha_cdmx, alergeno), UPDATE (n)'),
+        ('recarga', 'SELECT, INSERT (id, escuela_id, cooperativa_id, estudiante_id, metodo, monto_centavos,
+            pey_codi_qr_id, pey_transaction_id, pey_codi_folio, expira_en),
+            UPDATE (status, pagada_en, pey_codi_qr_id, pey_transaction_id, pey_codi_folio)'),
+        ('acreditacion_recarga', 'SELECT, INSERT (recarga_id, cooperativa_id, transaccion_id, pey_transaction_id)'),
+        ('incidencia_pago', 'SELECT, INSERT (id, pey_transaction_id, recarga_id, fuente, motivo, bank_account_id,
+            monto_centavos, pagado_en)'),
+        ('webhook_evento', 'SELECT, INSERT (webhook_id, tipo, payload), UPDATE (estado, resultado, intentos, procesado_en)')
+    ) AS t(tabla, permisos) WHERE to_regclass('public.' || tabla) IS NOT NULL LOOP
+        EXECUTE format('GRANT %s ON public.%I TO nutripey_app', g.permisos, g.tabla);
+    END LOOP;
+END $$;
+-- Una tabla nueva sin grants declarados aquí detiene el script en vez de fallar en la app.
+DO $$
+DECLARE faltan text;
+BEGIN
+    SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO faltan
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+       AND NOT has_table_privilege('nutripey_app', c.oid, 'SELECT');
+    IF faltan IS NOT NULL THEN
+        RAISE EXCEPTION 'Tablas sin permisos para nutripey_app en roles.sql: %', faltan;
+    END IF;
+END $$;
 COMMIT;

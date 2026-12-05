@@ -22,8 +22,9 @@ class Roles(unittest.TestCase):
             cls.sql(migration.read_text())
         cls.sql((ROOT / 'infrastructure/postgres/roles.sql').read_text())
         # Optional #57 migration, exported from Git without touching its worktree.
-        if os.environ.get('LEDGER_MIGRATION'):
-            cls.sql(pathlib.Path(os.environ['LEDGER_MIGRATION']).read_text(), 'nutripey_migracion')
+        # Migraciones aún sin fusionar (lista separada por os.pathsep), como dueño.
+        for extra in filter(None, os.environ.get('LEDGER_MIGRATION', '').split(os.pathsep)):
+            cls.sql(pathlib.Path(extra).read_text(), 'nutripey_migracion')
         cls.sql((ROOT / 'infrastructure/postgres/roles.sql').read_text())
         cls.sql((ROOT / 'infrastructure/postgres/roles.sql').read_text())
         cls.ledger = cls.sql("SELECT to_regclass('public.transaccion') IS NOT NULL").stdout.strip() == 't'
@@ -40,6 +41,47 @@ class Roles(unittest.TestCase):
         if ok and p.returncode:
             raise AssertionError(p.stderr)
         return p
+
+    def test_tabla_sin_grants_detiene_el_script(self):
+        self.sql('CREATE TABLE public.sin_grants(id int)', 'nutripey_migracion')
+        try:
+            p = self.sql((ROOT / 'infrastructure/postgres/roles.sql').read_text(), ok=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('sin_grants', p.stderr)
+        finally:
+            self.sql('DROP TABLE public.sin_grants', 'nutripey_migracion')
+
+    def test_tablas_45_con_rol_app(self):
+        if self.sql("SELECT to_regclass('public.webhook_evento') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migraciones de #45')
+        e, c, a, i = (f'00000000-0000-0000-0000-0000000000{n}' for n in (11, 12, 13, 14))
+        self.sql(f"""
+          INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{e}','SIMULADA63','Simulada');
+          INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ('{c}','{e}','Simulada','PERSON');
+          INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ('{a}','{e}','SIMULADA63','Simulado');""")
+        self.sql(f"""
+          INSERT INTO intento_operacion(id,cooperativa_id,operacion,llave,hash_entrada)
+            VALUES ('{i}','{c}','COBRAR','k63',decode(repeat('ab',32),'hex'));
+          BEGIN;
+          SELECT id FROM intento_operacion WHERE id='{i}' FOR UPDATE;
+          UPDATE intento_operacion SET estado='RECHAZADA', evaluaciones=1, ultimo_motivo='SALDO_INSUFICIENTE' WHERE id='{i}';
+          INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,ocurrido_en)
+            VALUES ('{i}','{c}','{e}','{a}','SALDO_INSUFICIENTE',now());
+          INSERT INTO conteo_bloqueo(cooperativa_id,fecha_cdmx,alergeno) VALUES ('{c}',current_date,'soya')
+            ON CONFLICT (cooperativa_id,fecha_cdmx,alergeno) DO UPDATE SET n = conteo_bloqueo.n + 1;
+          COMMIT;
+          INSERT INTO recarga(escuela_id,cooperativa_id,estudiante_id,metodo,monto_centavos,pey_codi_qr_id,expira_en)
+            VALUES ('{e}','{c}','{a}','CODI_QR',1,'qr63',now()+interval '10 minutes');
+          INSERT INTO incidencia_pago(pey_transaction_id,fuente,motivo) VALUES ('tx63','WEBHOOK','RECARGA_NO_ENCONTRADA');
+          INSERT INTO webhook_evento(webhook_id,tipo,payload) VALUES ('msg63','codi.qr.payment_received','{{}}');
+          UPDATE webhook_evento SET estado='PROCESADO', resultado='INCIDENCIA', intentos=1, procesado_en=now() WHERE webhook_id='msg63';
+          SELECT count(*) FROM acreditacion_recarga;""", 'nutripey_app')
+        for attack in ["INSERT INTO recarga(created_at) VALUES (now())", "INSERT INTO webhook_evento(recibido_en) VALUES (now())",
+                       "INSERT INTO conteo_bloqueo(n) VALUES (100)", "UPDATE intento_operacion SET hash_entrada=NULL",
+                       'DELETE FROM webhook_evento', 'TRUNCATE recarga CASCADE']:
+            with self.subTest(sql=attack):
+                p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
+                self.assertIn('42501', p.stderr)
 
     def test_movimiento_con_rol_app(self):
         if not self.ledger:
