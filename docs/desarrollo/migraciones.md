@@ -71,3 +71,27 @@ Aplicar después `db/migrations/20261205_0030_intencion_auditoria.sql`. Implemen
 - las restricciones de cada tabla.
 
 No cubre la función `cobrar` ni el 409 y el 503 en TypeScript: pertenecen a #7 y #10. Los permisos de `nutripey_app` sobre estas tablas se agregan a `infrastructure/postgres/roles.sql` después de fusionar #59. Recargas, vínculo de acreditación, incidencias y `webhook_evento` quedan para la entrega 2 de #45.
+
+## Recargas, acreditación, incidencias y webhook (entrega 2 de #45)
+
+Aplicar después `db/migrations/20261205_0130_recargas_webhook.sql`. Implementa las tablas de `acreditarRecarga` (contrato del ledger) y del webhook (skill `pey-codi`):
+
+- `recarga`:
+  - El monto va de 1 a 1,000,000 centavos (tope por operación).
+  - `pey_codi_qr_id` solo en QR; `pey_transaction_id` y `pey_codi_folio` solo en push. Cada referencia de pey se asigna una sola vez.
+  - Identidad, monto y vencimiento son fijos.
+  - Transiciones: `PENDIENTE` → `PAGADA`, `EXPIRADA` o `REVISION`, y `EXPIRADA` → `PAGADA` o `REVISION`. `PAGADA` es terminal. `REVISION` espera el proceso manual. La fila no se borra.
+- `acreditacion_recarga`: vínculo inmutable, único por recarga, por pago y por transacción. Comprueba que el tipo de transacción corresponda al método y que alumno y monto coincidan. Al hacer COMMIT, `PAGADA` existe si y solo si existe el vínculo: no hay PAGADA sin asientos, y el cron no puede dejar fuera de PAGADA una recarga acreditada.
+- `incidencia_pago`: deduplicada por `pey_transaction_id` e inmutable. `recarga_id` es nulo solo en `RECARGA_NO_ENCONTRADA`.
+- `webhook_evento`: `webhook_id` es la llave primaria y el evento se inserta en una transacción propia. Si el efecto falla, el evento queda `PENDIENTE` y el reenvío de pey lo procesa de nuevo. `PROCESADO` es absorbente; el payload y la identidad no cambian.
+
+`tests/recargas-webhook.test.mjs` reproduce el patrón de `acreditarRecarga` para CoDi: primero el lock de la recarga, después la consulta del vínculo antes de decidir por estado y al final las cuentas en orden. Cubre:
+
+- el mismo pago en 10 conexiones simultáneas: una sola acreditación;
+- A6, con dos pagos distintos en carrera y además P2 repetido y P3;
+- monto distinto y `REVISION` sin asientos;
+- la recuperación de una recarga `EXPIRADA`;
+- la validación del vínculo;
+- la deduplicación y el reproceso del webhook.
+
+No cubre la verificación de la firma, la correlación por `codiQrId`, `pagadoEn <= expira_en`, el efectivo con operador ni `LIMITE_EFECTIVO`: pertenecen a #9, #7, #25 y #26. `tutor_id` y `operador_id` se agregarán cuando existan esas tablas (#14). Los permisos de `nutripey_app` se agregan a `roles.sql` después de #59.
