@@ -66,20 +66,21 @@ async function cobrarConIntencion(db, s, intentoId, monto, llave) {
 }
 
 // §4: otra transacción; transición condicional y auditoría + conteo deduplicados.
-async function persistirRechazo(db, s, intentoId, motivo, { reglas = [], productos = [], alergenos = [], fallar = false } = {}) {
+async function persistirRechazo(db, s, intentoId, motivo, { reglas = [], productos = [], alergenos = [], fallar = false, evaluadoEn = new Date() } = {}) {
   await db.query('BEGIN');
   try {
     const i = (await db.query('SELECT estado FROM intento_operacion WHERE id=$1 FOR UPDATE', [intentoId])).rows[0];
     if (i.estado !== 'CONFIRMADA') {
       await db.query("UPDATE intento_operacion SET estado='RECHAZADA', evaluaciones=evaluaciones+1, ultimo_motivo=$2 WHERE id=$1", [intentoId, motivo]);
     }
-    const nuevo = (await db.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (intento_id,motivo) DO NOTHING RETURNING id`,
-    [intentoId, s.coop, s.escuela, motivo === 'CREDENCIAL_INVALIDA' ? null : s.alumno, motivo, reglas, productos])).rowCount === 1;
+    // §1 paso 4: el hecho y su día CDMX salen del instante de evaluación, no del commit.
+    const nuevo = (await db.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos,ocurrido_en)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (intento_id,motivo) DO NOTHING RETURNING id`,
+    [intentoId, s.coop, s.escuela, motivo === 'CREDENCIAL_INVALIDA' ? null : s.alumno, motivo, reglas, productos, evaluadoEn])).rowCount === 1;
     if (nuevo) {
       for (const alergeno of new Set(alergenos)) {
-        await db.query(`INSERT INTO conteo_bloqueo(cooperativa_id,fecha_cdmx,alergeno) VALUES ($1,(now() AT TIME ZONE 'America/Mexico_City')::date,$2)
-          ON CONFLICT (cooperativa_id,fecha_cdmx,alergeno) DO UPDATE SET n = conteo_bloqueo.n + 1`, [s.coop, alergeno]);
+        await db.query(`INSERT INTO conteo_bloqueo(cooperativa_id,fecha_cdmx,alergeno) VALUES ($1,($3::timestamptz AT TIME ZONE 'America/Mexico_City')::date,$2)
+          ON CONFLICT (cooperativa_id,fecha_cdmx,alergeno) DO UPDATE SET n = conteo_bloqueo.n + 1`, [s.coop, alergeno, evaluadoEn]);
       }
     }
     if (fallar) throw new Error('fallo inyectado');
@@ -174,6 +175,11 @@ test('auditoría y conteo deduplicados por (intención, motivo), también en con
   assert.deepEqual(await conteo(), ['cacahuate:2', 'soya:2'], 'otra llave suma otro hecho');
   const columnas = (await db.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='conteo_bloqueo'", [s.schema])).rows.map((f) => f.column_name).sort();
   assert.deepEqual(columnas, ['alergeno', 'cooperativa_id', 'fecha_cdmx', 'n'], 'el agregado no guarda alumno, intento ni hora');
+  // Evaluado a las 23:59:59 CDMX y persistido después de medianoche: cuenta en el día de la evaluación.
+  const k = await alta(db, s.coop, 'COBRAR', 'K3', { total: 5 });
+  await persistirRechazo(db, s, k.id, 'PRODUCTO_BLOQUEADO', { ...bloqueo, alergenos: ['trigo'], evaluadoEn: new Date('2026-12-05T05:59:59Z') });
+  assert.deepEqual(await uno(db, "SELECT fecha_cdmx::text f, n::int FROM conteo_bloqueo WHERE alergeno='trigo'"), { f: '2026-12-04', n: 1 });
+  assert.equal((await uno(db, 'SELECT ocurrido_en FROM auditoria_rechazo WHERE intento_id=$1', [k.id])).ocurrido_en.toISOString(), '2026-12-05T05:59:59.000Z');
 }));
 
 test('A5: rechazo tardío tras una confirmación no altera la intención', () => isolated(async (s) => {
