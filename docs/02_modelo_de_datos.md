@@ -306,4 +306,4 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 
 ## 6. Intención y auditoría (#45, entrega 1)
 
-`20261205_0030_intencion_auditoria.sql` crea `INTENTO_OPERACION`, `AUDITORIA_RECHAZO` y `CONTEO_BLOQUEO` según el contrato del ledger (§1 y §4). La auditoría incluye `cooperativa_id` y `escuela_id` para las FKs compuestas. El índice de historial es `(estudiante_id, ocurrido_en DESC)`. `RECARGA` y `WEBHOOK_EVENTO` llegan en la entrega 2.
+`20261205_0030_intencion_auditoria.sql` crea `INTENTO_OPERACION`, `AUDITORIA_RECHAZO` y `CONTEO_BLOQUEO` según el contrato del ledger (§1 y §4). La auditoría incluye `cooperativa_id` y `escuela_id` para las FKs compuestas. El índice de historial es `(estudiante_id, ocurrido_en DESC)`. `RECARGA`, `ACREDITACION_RECARGA`, `INCIDENCIA_PAGO` y `WEBHOOK_EVENTO` llegan en la entrega 2 (`20261205_0130_recargas_webhook.sql`); `WEBHOOK_EVENTO` añade `estado`, `intentos` y `procesado_en` para reprocesar sin perder pagos.
