@@ -1,6 +1,8 @@
 -- #45 (entrega 2): recarga, vínculo inmutable de acreditación, incidencias de pago y webhook.
 -- Contrato: docs/contratos/ledger.md `acreditarRecarga`; skill pey-codi. tutor/operador llegan con #14.
 BEGIN;
+-- Igual que #44: search_path del esquema destino con pg_temp al final (ver 20261125_2340).
+SELECT set_config('search_path', format('%I, pg_catalog, pg_temp', current_schema()), true);
 
 CREATE TABLE recarga (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
