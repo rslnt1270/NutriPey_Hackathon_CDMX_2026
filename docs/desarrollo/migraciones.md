@@ -49,3 +49,25 @@ Aplicar después `db/migrations/20261125_2340_transacciones_asientos.sql`, con e
 - `transaccion` y `asiento_contable` solo admiten INSERT (UPDATE, DELETE y TRUNCATE dan 55000). Un `REVERSO` anula una compra completa del mismo alumno y el índice parcial lo hace único.
 
 El llamador (futuro `src/server/ledger/`) abre la transacción, bloquea las cuentas con `SELECT ... FOR UPDATE` en orden ascendente de id, valida bajo el bloqueo e inserta transacción y asientos. `tests/asientos-ledger.test.mjs` reproduce ese patrón (mismo comando de dos CPU que arriba). Cubren concurrencia 20/5, compras y reversos simultáneos sin interbloqueo, la misma llave tres veces (en serie y en paralelo), sobregiro, descuadres y pares invertidos sin residuos (rollback), reverso único, inmutabilidad, un trigger ajeno que intenta inflar saldo, reconstrucción de saldos y el cuadre anticipos = banco + caja − ingresos. No cubren tope diario, reglas del tutor, `detalle_venta` ni la recuperación del resultado original: pertenecen a #10 y #45. La prueba de cuentas desactiva el trigger de protección solo para verificar los límites de columna. #44 y #6 siguen abiertos hasta la entrega 3 y #45.
+
+## Intención, auditoría de rechazos y conteo (entrega 1 de #45)
+
+Aplicar después `db/migrations/20261205_0030_intencion_auditoria.sql`. Implementa el contrato del ledger §1 (registro de intención) y §4 (auditoría), y reglas.md §5 (conteo RF-18):
+
+- `intento_operacion`: `UNIQUE (cooperativa_id, operacion, llave)` y `hash_entrada` SHA-256 (32 bytes). La identidad, la llave y el hash nunca cambian, y la fila no se borra (55000). Solo `CONFIRMADA` lleva `resultado` y `transaccion_id`. `CONFIRMADA` es absorbente: cualquier UPDATE posterior da 55000. Las evaluaciones no retroceden. Una transacción confirma como máximo una intención.
+- `auditoria_rechazo`: un hecho por `(intento_id, motivo)`, con FKs compuestas que impiden cruzar cooperativa o escuela. `estudiante_id` es nulo solo en `CREDENCIAL_INVALIDA`. `reglas` solo admite `ALERGENO` y `CATEGORIA`, y únicamente en `PRODUCTO_BLOQUEADO`, que además exige productos. No guarda códigos de alérgeno. Es solo de inserción.
+- `conteo_bloqueo`: agregado por cooperativa, día CDMX y código de alérgeno. No tiene alumno, intento ni hora. `n` solo crece y no se borra.
+
+`tests/intencion-auditoria.test.mjs` reproduce el flujo del contrato: alta en transacción propia; bloqueo de intención y después de cuenta; confirmación en la misma transacción del dinero; rechazo en otra transacción con transición condicional y conteo deduplicado. Cubre:
+
+- la misma llave en 10 conexiones simultáneas: un cobro y un mismo resultado;
+- la misma llave con otro hash;
+- dos cooperativas con la misma llave;
+- la supervivencia de la intención al rollback;
+- A5 (un rechazo tardío después de confirmar);
+- auditoría concurrente deduplicada;
+- dos productos con el mismo alérgeno, que cuentan una vez;
+- el rollback de la auditoría, que revierte el conteo;
+- las restricciones de cada tabla.
+
+No cubre la función `cobrar` ni el 409 y el 503 en TypeScript: pertenecen a #7 y #10. Los permisos de `nutripey_app` sobre estas tablas se agregan a `infrastructure/postgres/roles.sql` después de fusionar #59. Recargas, vínculo de acreditación, incidencias y `webhook_evento` quedan para la entrega 2 de #45.
