@@ -76,9 +76,12 @@ erDiagram
     }
 
     TUTOR_ESTUDIANTE {
-        uuid tutor_id PK, FK
-        uuid estudiante_id PK, FK
+        uuid id PK
+        uuid tutor_id FK
+        uuid estudiante_id FK
         boolean puede_configurar_reglas
+        timestamptz created_at
+        timestamptz revocado_en "Nulo = vigente; lo fija la BD"
     }
 
     ESTUDIANTE {
@@ -307,3 +310,13 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 ## 6. Intención y auditoría (#45, entrega 1)
 
 `20261205_0030_intencion_auditoria.sql` crea `INTENTO_OPERACION`, `AUDITORIA_RECHAZO` y `CONTEO_BLOQUEO` según el contrato del ledger (§1 y §4). La auditoría incluye `cooperativa_id` y `escuela_id` para las FKs compuestas. El índice de historial es `(estudiante_id, ocurrido_en DESC)`. `RECARGA`, `ACREDITACION_RECARGA`, `INCIDENCIA_PAGO` y `WEBHOOK_EVENTO` llegan en la entrega 2 (`20261205_0130_recargas_webhook.sql`); `WEBHOOK_EVENTO` añade `estado`, `intentos` y `procesado_en` para reprocesar sin perder pagos.
+
+## 7. Actores (#66)
+
+`20261206_1930_actores.sql` crea `OPERADOR`, `TUTOR` y `TUTOR_ESTUDIANTE`. Las crea el carril Pagos porque `saldo`, `historial` y la recarga en efectivo autorizan contra ellas; #14 construye el alta, la sesión y la UI encima, sin volver a crearlas.
+
+- `OPERADOR` no cambia de cooperativa ni se borra: la baja es `activo = false`. `credencial_hash` es nulo hasta que #14 defina el método de sesión.
+- `TUTOR_ESTUDIANTE` tiene `id` propio en lugar de la llave compuesta del diagrama original. Un índice único parcial permite un solo vínculo vigente (`revocado_en IS NULL`) por par. Revocar es definitivo y `revocado_en` lo fija la BD; volver a vincular crea otra fila y conserva el historial de quién tuvo acceso.
+- Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
+- Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
+- `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.

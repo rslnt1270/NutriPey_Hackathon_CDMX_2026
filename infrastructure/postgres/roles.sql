@@ -85,7 +85,15 @@ BEGIN
         ('acreditacion_recarga', 'SELECT, INSERT (recarga_id, cooperativa_id, transaccion_id, pey_transaction_id)'),
         ('incidencia_pago', 'SELECT, INSERT (id, pey_transaction_id, recarga_id, fuente, motivo, bank_account_id,
             monto_centavos, pagado_en)'),
-        ('webhook_evento', 'SELECT, INSERT (webhook_id, tipo, payload), UPDATE (estado, resultado, intentos, procesado_en)')
+        ('webhook_evento', 'SELECT, INSERT (webhook_id, tipo, payload), UPDATE (estado, resultado, intentos, procesado_en)'),
+        -- #66: actores. cooperativa_id de operador e identidad del vínculo no se actualizan;
+        -- revocado_en lo reescribe el trigger con la hora de la BD.
+        ('operador', 'SELECT, INSERT (id, cooperativa_id, nombre, rol, credencial_hash),
+            UPDATE (nombre, rol, credencial_hash, activo)'),
+        ('tutor', 'SELECT, INSERT (id, nombre_completo, telefono, umbral_saldo_bajo_centavos),
+            UPDATE (nombre_completo, telefono, umbral_saldo_bajo_centavos)'),
+        ('tutor_estudiante', 'SELECT, INSERT (id, tutor_id, estudiante_id, puede_configurar_reglas),
+            UPDATE (puede_configurar_reglas, revocado_en)')
     ) AS t(tabla, permisos) WHERE to_regclass('public.' || tabla) IS NOT NULL LOOP
         EXECUTE format('GRANT %s ON public.%I TO nutripey_app', g.permisos, g.tabla);
     END LOOP;
