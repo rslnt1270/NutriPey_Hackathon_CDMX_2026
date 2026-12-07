@@ -174,3 +174,25 @@ test('entrada inválida da ErrorEntrada antes de abrir la transacción', () => i
   assert.equal(await contar(s, 'incidencia_pago'), 0);
   assert.equal(await estado(s, r), 'PENDIENTE');
 }));
+
+test('enTransaccion: reintenta solo rollback confirmado; lo permanente es ErrorInterno sin reintentos', () => isolated(async (s) => {
+  const { enTransaccion } = await import('../src/server/ledger/db.ts');
+  const { ErrorInterno, ErrorReintentable } = await import('../src/server/ledger/index.ts');
+  let n = 0;
+  assert.equal(await enTransaccion(s.pool, async () => {
+    n += 1;
+    if (n < 3) throw Object.assign(new Error('deadlock'), { code: '40P01' });
+    return 'ok';
+  }), 'ok');
+  assert.equal(n, 3, 'dos interbloqueos y éxito al tercer intento');
+  n = 0;
+  await assert.rejects(enTransaccion(s.pool, async () => { n += 1; throw Object.assign(new Error('x'), { code: '40001' }); }), ErrorReintentable);
+  assert.equal(n, 3, 'tras 3 serializaciones fallidas: 503, el llamador repite con la misma llave');
+  for (const fn of [async (c) => c.query('SELEC 1'), async () => { throw new TypeError('bug'); },
+    async (c) => c.query('SELECT * FROM tabla_que_no_existe')]) {
+    n = 0;
+    await assert.rejects(enTransaccion(s.pool, async (c) => { n += 1; return fn(c); }), ErrorInterno);
+    assert.equal(n, 1, 'un error permanente no se reintenta');
+  }
+  await assert.rejects(enTransaccion(s.pool, async () => { throw Object.assign(new Error('caída'), { code: '57P01' }); }), ErrorReintentable);
+}));

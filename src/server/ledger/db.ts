@@ -16,6 +16,18 @@ export function poolPorDefecto(): pg.Pool {
 const REINTENTO_SEGURO = new Set(['40001', '40P01']); // serialización e interbloqueo: rollback confirmado
 const MAX_INTENTOS = 3;
 
+/**
+ * Fallo transitorio de infraestructura: conexión caída o rechazada por carga, servidor reiniciando,
+ * timeout. Un error de SQL, permisos, configuración o código (42xxx, 28xxx, TypeError) es permanente:
+ * reintentarlo solo repetiría el 503, así que es ErrorInterno.
+ */
+function esTransitorio(error: unknown): boolean {
+  const code = codigoSql(error);
+  if (code) return code.startsWith('08') || ['53300', '57P01', '57P02', '57P03', '57014'].includes(code);
+  const msg = error instanceof Error ? error.message : '';
+  return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|timeout|Connection terminated/i.test(msg);
+}
+
 function esDelLedger(error: unknown): boolean {
   return error instanceof ErrorEntrada || error instanceof ErrorIdempotencia || error instanceof ErrorNoAutorizado
     || error instanceof ErrorReintentable || error instanceof ErrorInterno;
@@ -38,7 +50,8 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
     try {
       cliente = await db.connect();
     } catch (causa) {
-      throw new ErrorReintentable(undefined, { cause: causa });
+      if (esTransitorio(causa)) throw new ErrorReintentable(undefined, { cause: causa });
+      throw new ErrorInterno('No se pudo abrir la conexión del ledger', { cause: causa });
     }
     let enCommit = false;
     let roto = false;
@@ -59,8 +72,9 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
           : new ErrorReintentable(undefined, { cause: error });
       }
       if (code?.startsWith('23')) throw new ErrorInterno('Invariante del ledger rechazada por la BD', { cause: error });
-      // Conexión caída, timeout o COMMIT sin respuesta: el efecto pudo o no existir.
-      throw new ErrorReintentable(undefined, { cause: error });
+      // COMMIT sin respuesta: el efecto pudo o no existir; el llamador repite con la misma llave.
+      if (enCommit || esTransitorio(error)) throw new ErrorReintentable(undefined, { cause: error });
+      throw new ErrorInterno('Error permanente del ledger', { cause: error });
     } finally {
       cliente.release(roto);
     }
