@@ -63,9 +63,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 assert.notEqual(process.getuid(), 0);
 for (const p of ['.env', '.env.local', '.git', 'node_modules/eslint',
-                 'node_modules/typescript', 'node_modules/pg']) {
+                 'node_modules/typescript']) {
   assert.equal(fs.existsSync(p), false, p);
 }
+// pg es dependencia de producción desde #67 y el webhook (#9) la usa en runtime.
+assert.equal(fs.existsSync('node_modules/pg'), true, 'node_modules/pg');
 require('node:net').connect(5432, 'db').on('connect', function () {
   this.end();
 }).on('error', () => process.exit(1)).setTimeout(3000, () => process.exit(1));
