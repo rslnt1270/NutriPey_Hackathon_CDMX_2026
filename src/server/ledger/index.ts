@@ -106,3 +106,7 @@ export function respuestaDeError(error: unknown): { status: number; body: Record
   if (error instanceof ErrorReintentable) return { status: 503, body: { error: 'REINTENTAR' }, headers: { 'Retry-After': '1' } };
   return { status: 500, body: { error: 'INTERNO' } };
 }
+
+// Funciones del contrato. Se agregan conforme se fusiona cada issue (#7, #10, #29).
+export { acreditarRecarga } from './recargas.ts';
+export type { EvidenciaCodi, MotivoRechazoRecarga, ResultadoAcreditacion } from './recargas.ts';
