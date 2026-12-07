@@ -104,6 +104,30 @@ class Roles(unittest.TestCase):
                 p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
                 self.assertIn('42501', p.stderr)
 
+    def test_actores_66_con_rol_app(self):
+        if self.sql("SELECT to_regclass('public.tutor_estudiante') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migración de #66')
+        e, c, a, o, t, v = (f'00000000-0000-0000-0000-0000000006{n}' for n in (61, 62, 63, 64, 65, 66))
+        self.sql(f"""
+          INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{e}','SIMULADA66','Simulada');
+          INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ('{c}','{e}','Simulada','PERSON');
+          INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ('{a}','{e}','SIMULADA66','Simulado');""")
+        self.sql(f"""
+          INSERT INTO operador(id,cooperativa_id,nombre,rol) VALUES ('{o}','{c}','Cajero simulado','CAJERO');
+          UPDATE operador SET activo=false, rol='ADMIN' WHERE id='{o}';
+          INSERT INTO tutor(id,nombre_completo,telefono) VALUES ('{t}','Tutor simulado','5500000000');
+          INSERT INTO tutor_estudiante(id,tutor_id,estudiante_id) VALUES ('{v}','{t}','{a}');
+          SELECT id FROM tutor_estudiante WHERE id='{v}' FOR UPDATE;
+          UPDATE tutor_estudiante SET revocado_en='2000-01-01' WHERE id='{v}';""", 'nutripey_app')
+        self.assertEqual(self.sql(f"SELECT revocado_en > '2000-01-02' FROM tutor_estudiante WHERE id='{v}'").stdout.strip(), 't',
+                         'revocado_en lo fija la BD, no la app')
+        for attack in ["INSERT INTO operador(created_at) VALUES (now())", f"UPDATE operador SET cooperativa_id='{c}'",
+                       "INSERT INTO tutor_estudiante(created_at) VALUES (now())", f"UPDATE tutor_estudiante SET tutor_id='{t}'",
+                       'DELETE FROM tutor_estudiante', 'TRUNCATE operador CASCADE']:
+            with self.subTest(sql=attack):
+                p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
+                self.assertIn('42501', p.stderr)
+
     def test_movimiento_con_rol_app(self):
         if not self.ledger:
             self.skipTest('requiere migración #57 para movimientos')
