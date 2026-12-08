@@ -1,8 +1,9 @@
 # Preparación de HTTPS de integración — #30
 
-Estado al 7 dic 2026: integración actualizada en AWS al commit `7b23e69`,
-app/base sanas, seis migraciones aplicadas y API key instalada. DNS/HTTPS aún
-pendiente de verificar; webhook sin implementar (#9). #30 permanece abierto.
+Estado al 8 dic 2026: integración en AWS al commit `d7b64bb`, HTTPS público
+verificado, seis migraciones aplicadas y secretos de API/webhook instalados.
+Webhook sin firma o con firma inválida: 401. Falta verificar la acreditación
+automática de un pago real; #30 permanece abierto.
 Rutas dedicadas: `infrastructure/entorno-inicial/` y este documento. Reutiliza la
 imagen del Dockerfile fusionado en #19 sin modificar el Compose de desarrollo.
 No altera la demo de Pages ni `nutripey.y4ga.app`.
@@ -132,7 +133,8 @@ Referencias: [Caddy en Docker](https://caddyserver.com/docs/running#docker-compo
 
 ## Evidencia de actualización — 7 diciembre 2026 (#30)
 
-Sesión autorizada por el usuario; pruebas con CLABE expresamente pendientes.
+Corte histórico de esta primera sesión: autorizada por el usuario; las pruebas
+con CLABE estaban pendientes. Los avances posteriores constan abajo y en #5.
 Se reactivó la EC2 existente de integración en `us-east-2`, sin crear cómputo,
 volúmenes ni cambiar la demo de Pages. La instancia encendida vuelve a consumir
 EC2. Se instaló `PEY_API_KEY` en `/etc/nutripey/app.env`, permisos 0600, sin
@@ -184,6 +186,48 @@ Enlaces internos: todos válidos
 
 La prueba TCP desde app comprueba red; la autenticación se probó por separado con
 psql y el rol restringido. No equivale a una consulta de negocio desde Next.js.
-El 404 del webhook es un pendiente, no una prueba de firma satisfactoria.
-No se registró webhook en pey, no se crearon cobros ni se probaron CLABEs.
-El PR #70 no se desplegó: todavía no está fusionado.
+En ese corte el webhook daba 404: no era una prueba de firma satisfactoria.
+Esta sesión no registró webhook, creó cobros ni probó CLABEs. En ese momento
+#70 no estaba fusionado; ahora está incluido en el despliegue de #9 descrito abajo.
+
+## HTTPS y webhook operativos — 8 diciembre 2026
+
+Actualización tras la revisión cruzada de Claude en PR #71:
+
+- HTTPS público verificado directamente el 8 diciembre, con validación normal del
+  certificado y resolución DNS, sin `--resolve` ni desactivar TLS: salud 200.
+- La [evidencia de #5](https://github.com/rslnt1270/NutriPey_Hackathon_CDMX_2026/issues/5#issuecomment-7499261861)
+  registra API key válida, cuenta ACTIVE y un QR de $0.01 pagado. Es evidencia
+  de la integración pey previa; no acredita por sí sola el flujo del webhook.
+- #70/#72 y los PR #73/#74 están fusionados. Claude desplegó `d7b64bb` antes
+  de esta sesión, sin migraciones nuevas; su evidencia está en #30.
+- Imagen importada documentada por Claude:
+  `sha256:febf1a2aad67385285a4c2bc3d24fc4fccd943f81f28477a6b0d98304332f089`.
+  Respaldo de BD previo: `/opt/nutripey/respaldo-9-20261208T063845Z`.
+  Configuración de rollback: `/etc/nutripey/integration.env.antes-d7b64bb`.
+- Según el traspaso del usuario, Claude registró el webhook en el portal y guardó
+  `PEY_WEBHOOK_SECRET` localmente. En esta sesión se instaló ese valor en
+  `/etc/nutripey/app.env`, 0600, mediante stdin cifrado por SSH, sin imprimirlo.
+- Antes de sustituir el archivo se creó copia privada 0600:
+  `/etc/nutripey/app.env.backup-webhook-20261208T071301Z`.
+  Solo se recreó app; su estado es healthy. Se comprobó que el secreto cargado
+  coincide con el local mediante hashes que no se publicaron.
+- Se abrió SSH temporal solo a la IP actual /32 y se retiró la regla en `finally`.
+  La regla administrativa previa de otra IP no fue modificada. Esa regla ya
+  existía al comenzar la sesión del 7 diciembre; no fue creada por PR #71.
+
+Pruebas públicas sin eventos de pago:
+
+```text
+GET  /api/health                         200 OK
+GET  /api/webhooks/pey                   405 OK (solo POST)
+POST /api/webhooks/pey sin firma         401 OK
+POST /api/webhooks/pey firma inválida    401 OK
+```
+
+No se generó un secreto nuevo, no se cambió la API key y no se hizo un pago.
+Falta una recarga real correlacionada con el ledger para comprobar acreditación
+por webhook e idempotencia de extremo a extremo. No afirmar que un 5xx garantiza
+reintentos ilimitados o ausencia de pérdida; conciliación (#16) sigue pendiente.
+Las cabeceras de seguridad propuestas y la medición de latencia quedan para
+infraestructura/endurecimiento; no se cambió Caddy en este PR documental.
