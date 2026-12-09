@@ -320,3 +320,17 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 - Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
 - Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
 - `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.
+
+### Revisión de pagos CoDi pendientes
+
+El operador consulta `incidencia_pago_pendiente` con su acceso administrativo a la base.
+La vista incluye los pagos rechazados y los eventos de pago firmados que llegaron
+con datos incompletos. Cuando pey omite el identificador del pago, la incidencia
+conserva el `webhook_id` y queda pendiente de investigación. Los reenvíos del mismo
+evento mantienen una sola fila. Los eventos con identificador de pago válido se
+deduplican por ese identificador.
+
+Cuando se acredita un pago previamente sin recarga o con un evento malformado,
+la confirmación retira esa incidencia de la vista. La tabla `incidencia_pago`
+conserva la evidencia histórica inmutable. Las demás discrepancias, por ejemplo
+un pago asociado a una recarga distinta, siguen visibles para revisión.

@@ -11,7 +11,7 @@ import { crearWebhookPey, pesosACentavos } from '../src/server/pey/webhook.ts';
 // #9: webhook pey contra PostgreSQL real. Secreto generado por prueba; ids de pey y datos ficticios.
 const SECRETO = 'whsec_' + randomBytes(24).toString('base64');
 
-async function isolated(fn) {
+async function isolated(fn, antesDeMigracion75) {
   assert.ok(process.env.TEST_DATABASE_URL, 'Configura TEST_DATABASE_URL');
   const url = new URL(process.env.TEST_DATABASE_URL);
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'solo PostgreSQL local');
@@ -24,6 +24,7 @@ async function isolated(fn) {
   try {
     const directory = new URL('../db/migrations/', import.meta.url);
     for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      if (file === '20261208_2250_incidencias_pago.sql' && antesDeMigracion75) await antesDeMigracion75(client);
       await client.query(await readFile(new URL(file, directory), 'utf8'));
     }
     const escuela = randomUUID(), coop = randomUUID(), alumno = randomUUID();
@@ -214,4 +215,49 @@ test('revisión de Codex: literal de amount con más precisión, NUL, CLABE en c
   assert.ok(g.includes('…5678') && g.includes('…9999'), g);
   // Cuerpo firmado que no es JSON: 500 para que pey reenvíe.
   assert.equal((await s.recibir(entrega('no-es-json'))).status, 500);
+}));
+
+test('los pagos firmados malformados quedan en la bandeja, deduplicados por pago o evento', () => isolated(async (s) => {
+  const r = await recarga(s);
+  for (const campos of [{ amount: 0.001 }, { amount: 10_000.01 }, { bankAccountId: null }, { transactionId: null }]) {
+    const cuerpo = pago(r, campos);
+    const id = 'msg_' + randomUUID();
+    const reenvios = await Promise.all(Array.from({ length: 3 }, () => enviar(s, cuerpo, { id })));
+    assert.ok(reenvios.every((x) => x.status === 200 && x.body.resultado === 'INCIDENCIA'));
+    if (cuerpo.transactionId) assert.equal((await enviar(s, cuerpo)).body.resultado, 'INCIDENCIA');
+    assert.deepEqual(await uno(s.client, 'SELECT motivo, pey_transaction_id FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id]),
+      { motivo: 'REVISION_MANUAL', pey_transaction_id: cuerpo.transactionId });
+  }
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 4);
+  assert.equal(await contar(s, 'transaccion'), 0);
+}));
+
+test('webhook y conciliación concurrentes retiran la incidencia una sola vez al acreditar', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const cuerpo = pago(r);
+  const sinRecarga = { ...cuerpo, codiQrId: 'qr-aun-desconocido' };
+  assert.equal((await enviar(s, sinRecarga)).body.resultado, 'SIN_RECARGA');
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 1);
+
+  const conciliacion = () => s.acreditarRecarga({ origen: 'CODI', recargaId: r.id, evidencia: {
+    fuente: 'CONCILIADOR', webhookId: null, peyTransactionId: cuerpo.transactionId, bankAccountId: cuerpo.bankAccountId,
+    montoCentavos: 100, pagadoEn: cuerpo.datePaid, codiQrId: r.qr,
+  } });
+  const [primera, segunda, reenvio] = await Promise.all([conciliacion(), conciliacion(), enviar(s, sinRecarga)]);
+  assert.ok(primera.ok && segunda.ok);
+  assert.equal(primera.transaccionId, segunda.transaccionId);
+  assert.equal(reenvio.status, 200);
+  assert.equal(await contar(s, 'incidencia_pago'), 1);
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 0);
+  assert.equal(await contar(s, 'transaccion'), 1);
+  assert.equal(await contar(s, 'asiento_contable'), 2);
+  assert.equal(await saldo(s), 100);
+}));
+
+test('la migración recupera incidencias procesadas antes del despliegue', () => isolated(async (s) => {
+  assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id, motivo FROM incidencia_pago_pendiente'),
+    { webhook_id: 'msg-historico', pey_transaction_id: null, motivo: 'REVISION_MANUAL' });
+}, async (client) => {
+  await client.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload,estado,resultado,procesado_en)
+    VALUES ('msg-historico','codi.qr.payment_received','{}','PROCESADO','INCIDENCIA',now())`);
 }));
