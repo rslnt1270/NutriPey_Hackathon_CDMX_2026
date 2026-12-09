@@ -1,7 +1,9 @@
 # Preparación de HTTPS de integración — #30
 
-Estado al 26 nov 2026: integración desplegada en AWS, app/base sanas y roles
-separados (#58). DNS/HTTPS aún pendiente; #30 permanece abierto.
+Estado al 8 dic 2026: integración en AWS al commit `d7b64bb`, HTTPS público
+verificado, seis migraciones aplicadas y secretos de API/webhook instalados.
+Webhook sin firma o con firma inválida: 401. Falta verificar la acreditación
+automática de un pago real; #30 permanece abierto.
 Rutas dedicadas: `infrastructure/entorno-inicial/` y este documento. Reutiliza la
 imagen del Dockerfile fusionado en #19 sin modificar el Compose de desarrollo.
 No altera la demo de Pages ni `nutripey.y4ga.app`.
@@ -91,8 +93,9 @@ HTTP: aún falta readiness de DB en el carril correspondiente. #9 debe probar qu
 firmas ausentes/inválidas se rechazan sin escribir, y firma válida se verifica
 sobre cuerpo crudo; #5 debe confirmar cuenta ACTIVE y credenciales. Este proxy no autentica ni reemplaza al handler.
 El `SELECT 1` anterior prueba DB por separado, no conexión desde Next.js.
-`pg` sigue como dependencia de desarrollo y la app actual no lo usa en runtime;
-Pagos debe resolver su disponibilidad y comprobar la imagen antes de habilitar DB.
+`pg` ya es dependencia de producción, pero la app actual aún no ejecuta consultas
+de negocio. Pagos debe comprobar la conexión mediante el cliente real dentro de
+la imagen cuando implemente las rutas; tener la dependencia no prueba ese flujo.
 
 Antes de registrar el webhook, adjuntar resultados de #5/#9, conectividad
 Next→DB y persistencia tras recrear contenedores en un entorno desechable.
@@ -127,3 +130,104 @@ Referencias: [Caddy en Docker](https://caddyserver.com/docs/running#docker-compo
 [HTTPS automático](https://caddyserver.com/docs/automatic-https),
 [logs optativos](https://caddyserver.com/docs/caddyfile/directives/log),
 [Docker local del proyecto](docker.md).
+
+## Evidencia de actualización — 7 diciembre 2026 (#30)
+
+Corte histórico de esta primera sesión: autorizada por el usuario; las pruebas
+con CLABE estaban pendientes. Los avances posteriores constan abajo y en #5.
+Se reactivó la EC2 existente de integración en `us-east-2`, sin crear cómputo,
+volúmenes ni cambiar la demo de Pages. La instancia encendida vuelve a consumir
+EC2. Se instaló `PEY_API_KEY` en `/etc/nutripey/app.env`, permisos 0600, sin
+imprimir el valor ni enviarlo a Git. Esto verifica instalación, no autenticación
+contra pey ni habilitación de una cuenta bancaria.
+
+Release de aplicación: `7b23e6957e85379912680f5fe885fcd3c63e5544`, fusionado y con
+CI verde. Imagen construida localmente con el Dockerfile existente, formato
+Docker para conservar HEALTHCHECK y afinidad máxima de dos CPU. No se construyó
+en EC2. El archivo transferido se comprobó por SHA-256 antes de importarlo:
+
+- Archivo Docker: `b137522901fefe028b6533567e19fba189eaccdfca6b62d5e13bfeb4742651ee`.
+- ID local Podman: `sha256:1fab510d8b2513822317bae65e4e85bfa10476c842f69a7dce5f79ae85bfa07f`.
+- ID importado por Docker: `sha256:137504fb6d1769f8558c67da88ae4eccc97294fc4a46b3c58cf52fd7114f130b`.
+
+`APP_IMAGE` quedó fijada al ID importado; no es un digest de registro. Esta entrega
+usa `docker load` y `up --pull never`, no el paso `pull` de la receta general.
+Se conserva la imagen anterior `nutripey-app:d8ef800` para rollback de aplicación.
+
+Antes de migrar se creó un dump privado en
+`/opt/nutripey/respaldo-30-20261207T144200Z`, se restauró en una base temporal y
+se ensayaron allí las cuatro migraciones pendientes y `roles.sql`. El ensayo
+terminó correctamente y se eliminó solo esa base temporal. Después se aplicaron
+los mismos archivos fusionados, con `SET ROLE nutripey_migracion`, al entorno:
+
+- `20261125_2340_transacciones_asientos.sql`
+- `20261205_0030_intencion_auditoria.sql`
+- `20261205_0130_recargas_webhook.sql`
+- `20261206_1930_actores.sql`
+
+Se reaplicaron los permisos y se registraron los hashes en
+`/opt/nutripey/MIGRACIONES.log`. No se cambiaron migraciones ni datos de negocio.
+
+Verificación posterior:
+
+```text
+Tablas: 16
+Tablas sin SELECT app: 0
+Propietarios: nutripey_migracion
+Rol autenticado por TCP: nutripey_app
+/api/health 200
+/api/webhooks/pey 404
+API key presente: true; rol configurado: nutripey_app
+Conexión TCP app→DB: OK
+app: healthy; db: healthy; proxy: running
+Pruebas estáticas de infraestructura: 4/4 OK
+Enlaces internos: todos válidos
+```
+
+La prueba TCP desde app comprueba red; la autenticación se probó por separado con
+psql y el rol restringido. No equivale a una consulta de negocio desde Next.js.
+En ese corte el webhook daba 404: no era una prueba de firma satisfactoria.
+Esta sesión no registró webhook, creó cobros ni probó CLABEs. En ese momento
+#70 no estaba fusionado; ahora está incluido en el despliegue de #9 descrito abajo.
+
+## HTTPS y webhook operativos — 8 diciembre 2026
+
+Actualización tras la revisión cruzada de Claude en PR #71:
+
+- HTTPS público verificado directamente el 8 diciembre, con validación normal del
+  certificado y resolución DNS, sin `--resolve` ni desactivar TLS: salud 200.
+- La [evidencia de #5](https://github.com/rslnt1270/NutriPey_Hackathon_CDMX_2026/issues/5#issuecomment-7499261861)
+  registra API key válida, cuenta ACTIVE y un QR de $0.01 pagado. Es evidencia
+  de la integración pey previa; no acredita por sí sola el flujo del webhook.
+- #70/#72 y los PR #73/#74 están fusionados. Claude desplegó `d7b64bb` antes
+  de esta sesión, sin migraciones nuevas; su evidencia está en #30.
+- Imagen importada documentada por Claude:
+  `sha256:febf1a2aad67385285a4c2bc3d24fc4fccd943f81f28477a6b0d98304332f089`.
+  Respaldo de BD previo: `/opt/nutripey/respaldo-9-20261208T063845Z`.
+  Configuración de rollback: `/etc/nutripey/integration.env.antes-d7b64bb`.
+- Según el traspaso del usuario, Claude registró el webhook en el portal y guardó
+  `PEY_WEBHOOK_SECRET` localmente. En esta sesión se instaló ese valor en
+  `/etc/nutripey/app.env`, 0600, mediante stdin cifrado por SSH, sin imprimirlo.
+- Antes de sustituir el archivo se creó copia privada 0600:
+  `/etc/nutripey/app.env.backup-webhook-20261208T071301Z`.
+  Solo se recreó app; su estado es healthy. Se comprobó que el secreto cargado
+  coincide con el local mediante hashes que no se publicaron.
+- Se abrió SSH temporal solo a la IP actual /32 y se retiró la regla en `finally`.
+  La regla administrativa previa de otra IP no fue modificada. Esa regla ya
+  existía al comenzar la sesión del 7 diciembre; no fue creada por PR #71.
+
+Pruebas públicas sin eventos de pago:
+
+```text
+GET  /api/health                         200 OK
+GET  /api/webhooks/pey                   405 OK (solo POST)
+POST /api/webhooks/pey sin firma         401 OK
+POST /api/webhooks/pey firma inválida    401 OK
+```
+
+No se generó un secreto nuevo, no se cambió la API key y no se hizo un pago.
+Falta una recarga real correlacionada con el ledger para comprobar acreditación
+por webhook e idempotencia de extremo a extremo. No afirmar que un 5xx garantiza
+reintentos ilimitados o ausencia de pérdida; conciliación (#16) sigue pendiente.
+Las cabeceras de seguridad propuestas y la medición de latencia quedan para
+infraestructura/endurecimiento; no se cambió Caddy en este PR documental.
