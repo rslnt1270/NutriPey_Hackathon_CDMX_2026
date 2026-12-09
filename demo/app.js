@@ -12,7 +12,8 @@ function iniciar() {
   sesion.reiniciar(); // A1: ninguna recarga de la sesión anterior escribe en la nueva
   st = L.crearEstado();
   monto = 5000; recargaPendiente = null; qrVisible = null; carrito = {}; ultimoCobro = null;
-  $("w-chat").innerHTML = "";
+  $("historial").replaceChildren();
+  $("historial-vacio").hidden = false;
   $("t-qr").classList.add("oculto");
   $("t-estado").textContent = "";
   $("p-resultado").classList.add("oculto");
@@ -22,7 +23,6 @@ function iniciar() {
   $("p-pulsera").innerHTML = Object.values(st.alumnos).map((a) => `<option value="${a.pulsera}">${a.pulsera} (${a.iniciales})</option>`).join("")
     + `<option value="tag-0000">tag-0000 (no registrada)</option>`;
   pintarMontos(); pintarReglas(); pintarCatalogo(); pintarCarrito(); pintarLedger();
-  aviso("Hola 👋 Aquí llegan los avisos de NutriPey. Canal por confirmar: Telegram o WhatsApp.");
 }
 
 const alumnoTutor = () => $("t-alumno").value;
@@ -62,10 +62,14 @@ function pintarLedger() {
 }
 
 function aviso(texto) {
-  const b = document.createElement("div");
-  b.className = "burbuja";
-  b.innerHTML = `${texto}<time>${hora(Date.now())} · aviso simulado</time>`;
-  $("w-chat").prepend(b);
+  const entrada = document.createElement("li");
+  const tiempo = document.createElement("time");
+  const ahora = new Date();
+  tiempo.dateTime = ahora.toISOString();
+  tiempo.textContent = `${hora(ahora)} · aviso simulado`;
+  entrada.append(texto, tiempo);
+  $("historial").prepend(entrada);
+  $("historial-vacio").hidden = true;
 }
 
 // QR decorativo: patrón fijo con esquinas de posición. No codifica nada.
