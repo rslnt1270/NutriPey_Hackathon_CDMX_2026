@@ -10,7 +10,6 @@ import type { DatosReglas, EntradaReglas, EvaluadorReglas, ReglaBloqueo, Resulta
 export const MAX_PARTIDAS = 20;
 export const MAX_CANTIDAD = 50;
 export const MAX_PRODUCTOS = 500;
-export const MAX_CATEGORIAS_BLOQUEADAS = 64;
 
 export class ErrorDatosReglas extends Error {
   constructor(mensaje = 'Datos de reglas inválidos') {
@@ -60,7 +59,8 @@ function validarDatos(datos: DatosReglas) {
       || !(r.topeDiarioCentavos === null || enteroEn(r.topeDiarioCentavos, 0))) {
       throw new ErrorDatosReglas();
     }
-    listaDeTextos(r.categoriasBloqueadas, MAX_CATEGORIAS_BLOQUEADAS);
+    // Sin tope propio: el contrato no limita categorías; un límite aquí bloquearía todos sus cobros.
+    listaDeTextos(r.categoriasBloqueadas, Number.MAX_SAFE_INTEGER);
   }
   return productos;
 }
