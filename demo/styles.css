@@ -1,19 +1,19 @@
 :root {
   --bg: #f6f7f4; --card: #ffffff; --ink: #1d2420; --muted: #5d6862; --line: #dfe3de;
   --brand: #1f7a4d; --brand-ink: #ffffff; --ok-bg: #e5f4ec; --bad: #b3261e; --bad-bg: #fbe9e7;
-  --warn-bg: #fff4d6; --chat: #e7f6dd;
+  --warn-bg: #fff4d6; --historial: #e7f6dd;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #121614; --card: #1b201d; --ink: #e8ece9; --muted: #9aa59f; --line: #2e3531;
     --brand: #4cc38a; --brand-ink: #08130d; --ok-bg: #173226; --bad: #ff8a80; --bad-bg: #3a1d1b;
-    --warn-bg: #3a3218; --chat: #1f3324;
+    --warn-bg: #3a3218; --historial: #1f3324;
   }
 }
 :root[data-theme="dark"] {
   --bg: #121614; --card: #1b201d; --ink: #e8ece9; --muted: #9aa59f; --line: #2e3531;
   --brand: #4cc38a; --brand-ink: #08130d; --ok-bg: #173226; --bad: #ff8a80; --bad-bg: #3a1d1b;
-  --warn-bg: #3a3218; --chat: #1f3324;
+  --warn-bg: #3a3218; --historial: #1f3324;
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink);
@@ -57,9 +57,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .resultado.ok { background: var(--ok-bg); }
 .resultado.bad { background: var(--bad-bg); }
 .resultado .ini { font-size: 1.8rem; font-weight: 700; }
-.chat { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
-.burbuja { background: var(--chat); padding: 8px 12px; border-radius: 10px 10px 10px 2px; font-size: .9rem; }
-.burbuja time { display: block; font-size: .75rem; color: var(--muted); }
+#historial { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+#historial li { background: var(--historial); padding: 8px 12px; border-radius: 8px; font-size: .9rem; }
+#historial li time { display: block; font-size: .75rem; color: var(--muted); }
 .saldos { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
 .saldos div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
 .saldos strong { display: block; font-size: 1.2rem; }
