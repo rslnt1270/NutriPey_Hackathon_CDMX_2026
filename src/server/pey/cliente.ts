@@ -11,6 +11,19 @@ export const EXPIRACION_QR_S = 600;
 
 type Fetch = typeof fetch;
 
+// Literal JSON de cada `amount` de una respuesta, por objeto que lo contiene. JSON.parse redondea
+// `1.0000000000000001` a `1`; el conciliador (#16) valida el literal, como el webhook (#9).
+const literalesAmount = new WeakMap<object, string>();
+const conservarAmount = function (this: object, clave: string, valor: unknown, ctx?: { source?: string }) {
+  if (clave === 'amount' && typeof valor === 'number' && ctx?.source) literalesAmount.set(this, ctx.source);
+  return valor;
+};
+
+/** Texto de `amount` tal como llegó en la respuesta de pey, si `holder` salió de este cliente. */
+export function literalDeAmount(holder: object): string | undefined {
+  return literalesAmount.get(holder);
+}
+
 /** Fallo de pey o de la red. `reintentable` indica si repetir la llamada tiene sentido. */
 export class ErrorPey extends Error {
   readonly status: number | null;
@@ -89,7 +102,7 @@ export function crearClientePey(opciones: OpcionesCliente = {}) {
       throw new ErrorPey(null, 'RESPUESTA_INCOMPLETA', null, { cause: causa });
     }
     let datos: unknown = null;
-    try { datos = JSON.parse(texto); } catch { /* no JSON */ }
+    try { datos = JSON.parse(texto, conservarAmount as (this: unknown, k: string, v: unknown) => unknown); } catch { /* no JSON */ }
     if (!res.ok) {
       const error = (datos as { error?: { type?: unknown; requestId?: unknown } } | null)?.error;
       const tipo = typeof error?.type === 'string' ? error.type : null;
