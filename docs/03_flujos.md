@@ -103,6 +103,20 @@ sequenceDiagram
     end
 ```
 
+### Conciliación de cuenta implementada (#16)
+
+`POST /api/cron/conciliar` recorre `GET /transaction/bank-account/{id}` de cada cooperativa con `pey_bank_account_id` y pasa cada pago por `acreditarRecarga` con `fuente: 'CONCILIADOR'`. La correlación usa `payableType`/`payableId`: en `API_CODI_QR`, `payableId` contra `recarga.pey_codi_qr_id`; en `API_CODI_PN`, el `id` del pago contra `recarga.pey_transaction_id`. Si el pago no correlaciona, o si el monto, la cuenta o la vigencia no coinciden, el ledger registra la incidencia. Repetir la corrida, o que el webhook procese el mismo pago a la vez, no duplica saldo.
+
+- **Autenticación:** `Authorization: Bearer $CRON_SECRET`, con comparación en tiempo constante. Si `CRON_SECRET` falta o tiene menos de 32 caracteres, la ruta responde 500 y no consulta nada.
+- **Respuesta:** solo conteos (`cuentas`, `cuentasIncompletas`, `pagos`, `acreditados`, `duplicados`, `sinRecarga`, `incidencias`, `sinMonto`, `errores`). Responde 200 si la corrida terminó completa y 503 si quedó `PARCIAL`: pey falló a media paginación, se alcanzó el tope de 50 páginas o el ledger no respondió. No guarda marca de avance: la siguiente corrida empieza otra vez desde la página más reciente.
+- **Sin monto acreditable:** un `amount` con más de 2 decimales, de $0 o mayor que el tope por operación no se acredita. Se cuenta en `sinMonto` y se registra en el log solo con el id del pago de pey. Por ahora no deja una fila en `incidencia_pago`.
+- **Disparo:** la tarea periódica es externa y queda fuera de esta entrega. Ejemplo con cron del sistema, una vez al día; `curl -f` hace que una corrida parcial (503) o un fallo (500) quede como error de la tarea:
+
+```sh
+# /etc/cron.d/nutripey-conciliar; el secreto vive en /etc/nutripey/app.env (0600)
+15 3 * * * nutripey . /etc/nutripey/app.env && curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<dominio>/api/cron/conciliar
+```
+
 ---
 
 ## 3. Cobro en Cafetería (Closed-Loop Campus)
