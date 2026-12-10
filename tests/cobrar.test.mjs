@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { setTimeout as esperar } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+import { ErrorIdempotencia, ErrorNoAutorizado } from '../src/server/ledger/index.ts';
+import { crearCobrar } from '../src/server/ledger/cobrar.ts';
+
+// #10: cobrar contra PostgreSQL real con un evaluador fijo local (no se importa src/server/reglas/).
+// Datos ficticios; sin llamadas a pey.
+const evaluadorFijo = (datos, { items }) => {
+  const p = (id) => datos.productos.find((x) => x.productoId === id);
+  const faltan = items.filter((i) => !p(i.productoId)?.publicable || !p(i.productoId)?.disponible).map((i) => i.productoId);
+  if (faltan.length) return { ok: false, motivo: 'PRODUCTO_NO_DISPONIBLE', productos: faltan };
+  return { ok: true, topeDiarioCentavos: datos.regla?.topeDiarioCentavos ?? null,
+    lineas: items.map((i) => ({ productoId: i.productoId, cantidad: i.cantidad, precioUnitarioCentavos: p(i.productoId).precioCentavos })) };
+};
+
+async function isolated(fn) {
+  assert.ok(process.env.TEST_DATABASE_URL, 'Configura TEST_DATABASE_URL');
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'solo PostgreSQL local');
+  assert.equal(url.pathname, '/nutripey_test', 'base desechable obligatoria');
+  const schema = 'cobrar_' + randomUUID().replaceAll('-', '');
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
+  await client.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema}, pg_catalog`);
+  const pool = new pg.Pool({ connectionString: url.toString(), max: 20, options: `-c search_path=${schema},pg_catalog` });
+  try {
+    const directory = new URL('../db/migrations/', import.meta.url);
+    for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      await client.query(await readFile(new URL(file, directory), 'utf8'));
+    }
+    const uno = async (sql, params) => (await client.query(sql, params)).rows[0];
+    const [escuela, coop, alumno] = [randomUUID(), randomUUID(), randomUUID()];
+    await client.query("INSERT INTO escuela(id,cct_clave,nombre) VALUES ($1,'FICTICIA_C','Escuela C')", [escuela]);
+    await client.query("INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ($1,$2,'A','PERSON')", [coop, escuela]);
+    await client.query("INSERT INTO estudiante(id,escuela_id,matricula,nombre,grado_grupo) VALUES ($1,$2,'C1','ana maria ficticia','3B')", [alumno, escuela]);
+    await client.query(`INSERT INTO credencial(estudiante_id,tipo,token_hash,status,vinculada_en) VALUES ($1,'QR',$2,'ACTIVA',now())`,
+      [alumno, createHash('sha256').update('token-ok').digest()]);
+    const operador = (await uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'Caja','CAJERO') RETURNING id", [coop])).id;
+    const producto = async (precio, publicable = true) => (await uno(`INSERT INTO producto(cooperativa_id,nombre,precio_centavos,categoria,publicable)
+      VALUES ($1,'Fruta',$2,'FRUTA',$3) RETURNING id`, [coop, precio, publicable])).id;
+    await client.query("INSERT INTO cuenta_ledger(escuela_id,cooperativa_id,estudiante_id,tipo) VALUES ($1,$2,NULL,'BANCO'), ($1,$2,$3,'ANTICIPO_ALUMNO')",
+      [escuela, coop, alumno]);
+    const recargar = async (monto) => {
+      await client.query('BEGIN');
+      const t = await uno(`INSERT INTO transaccion(escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
+        VALUES ($1,$2,$3,'RECARGA_CODI',$4,$5) RETURNING id`, [escuela, coop, alumno, randomUUID(), monto]);
+      await client.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
+        SELECT $1, $2, id, CASE tipo WHEN 'BANCO' THEN 'DEBITO' ELSE 'CREDITO' END, $3 FROM cuenta_ledger
+         WHERE cooperativa_id = $2 AND tipo IN ('BANCO','ANTICIPO_ALUMNO')`, [t.id, coop, monto]);
+      await client.query('COMMIT');
+    };
+    const ledger = (evaluador = evaluadorFijo) => crearCobrar({ db: pool, evaluador });
+    const venta = (items, extra = {}) => ({ idempotencyKey: randomUUID(), operadorId: operador, cooperativaId: coop, tokenCredencial: 'token-ok', items, ...extra });
+    const contar = async (tabla) => Number((await uno(`SELECT count(*) AS n FROM ${tabla}`)).n);
+    const saldo = async () => Number((await uno("SELECT saldo_centavos AS s FROM cuenta_ledger WHERE tipo='ANTICIPO_ALUMNO'")).s);
+    await fn({ client, pool, uno, escuela, coop, alumno, operador, producto, recargar, ledger, venta, contar, saldo });
+    // Invariantes después de cada prueba: partida doble y saldo reconstruible desde los asientos.
+    assert.equal(await contar(`(SELECT t.id FROM transaccion t JOIN asiento_contable a ON a.transaccion_id = t.id GROUP BY t.id
+      HAVING sum(CASE a.tipo_asiento WHEN 'DEBITO' THEN a.monto_centavos ELSE -a.monto_centavos END) <> 0) x`), 0);
+    assert.equal(await contar(`cuenta_ledger c WHERE saldo_centavos <> (SELECT coalesce(sum(CASE WHEN (c.tipo IN ('BANCO','CAJA_EFECTIVO'))
+      = (a.tipo_asiento = 'DEBITO') THEN a.monto_centavos ELSE -a.monto_centavos END), 0) FROM asiento_contable a WHERE a.cuenta_ledger_id = c.id)`), 0);
+  } finally {
+    await pool.end();
+    try { await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); } finally { await client.end(); }
+  }
+}
+
+test('aprueba con partida doble y detalle; la misma llave repite el resultado y otra entrada da 409', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const [a, b] = [await s.producto(150), await s.producto(200)];
+  const entrada = s.venta([{ productoId: b, cantidad: 1 }, { productoId: a, cantidad: 2 }]);
+  const r = await s.ledger().cobrar(entrada);
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.totalCentavos, r.saldoCentavos, r.alumno], [500, 500, { iniciales: 'AMF', gradoGrupo: '3B', fotoUrl: null }]);
+  const t = await s.uno('SELECT created_at FROM transaccion WHERE id = $1', [r.transaccionId]);
+  assert.equal(Date.parse(r.anulableHasta) - t.created_at.getTime(), 120_000);
+  // Mismas partidas en otro orden: misma entrada canónica.
+  for (let i = 0; i < 3; i++) assert.deepEqual(await s.ledger().cobrar({ ...entrada, items: [...entrada.items].reverse() }), r);
+  assert.equal(await s.contar("transaccion WHERE tipo='COMPRA'"), 1);
+  assert.equal(await s.contar('detalle_venta'), 2);
+  assert.equal(await s.saldo(), 500);
+  await assert.rejects(s.ledger().cobrar({ ...entrada, items: [{ productoId: a, cantidad: 1 }] }), ErrorIdempotencia);
+  await s.client.query('UPDATE operador SET activo = false');
+  await assert.rejects(s.ledger().cobrar(entrada), ErrorNoAutorizado);
+}));
+
+test('20 cobros concurrentes sobre saldo para 5: exactamente 5 aprobados y saldo 0', () => isolated(async (s) => {
+  await s.recargar(500);
+  const p = await s.producto(100);
+  const cobro = s.ledger();
+  const rs = await Promise.all(Array.from({ length: 20 }, () => cobro.cobrar(s.venta([{ productoId: p, cantidad: 1 }]))));
+  assert.equal(rs.filter((r) => r.ok).length, 5);
+  assert.deepEqual(new Set(rs.filter((r) => !r.ok).map((r) => r.motivo)), new Set(['SALDO_INSUFICIENTE']));
+  assert.equal(await s.saldo(), 0);
+  assert.equal(await s.contar("transaccion WHERE tipo='COMPRA'"), 5);
+}));
+
+test('rechazos sin asientos, auditados una vez por motivo; tras recargar, la misma llave aprueba', () => isolated(async (s) => {
+  const [p, oculto, caro] = [await s.producto(300), await s.producto(100, false), await s.producto(1_000_000)];
+  const cobro = s.ledger();
+  const rechazo = async (entrada, esperado) => assert.deepEqual(await cobro.cobrar(entrada), { ok: false, ...esperado });
+  await rechazo(s.venta([{ productoId: p, cantidad: 1 }], { tokenCredencial: 'otro' }), { motivo: 'CREDENCIAL_INVALIDA' });
+  await rechazo(s.venta([{ productoId: oculto, cantidad: 1 }]), { motivo: 'PRODUCTO_NO_DISPONIBLE' });
+  await rechazo(s.venta([{ productoId: caro, cantidad: 2 }]), { motivo: 'TOTAL_EXCEDE_LIMITE' });
+  const k = s.venta([{ productoId: p, cantidad: 1 }]);
+  await rechazo(k, { motivo: 'SALDO_INSUFICIENTE', saldoCentavos: 0 });
+  await rechazo(k, { motivo: 'SALDO_INSUFICIENTE', saldoCentavos: 0 });
+  assert.equal(await s.contar('auditoria_rechazo'), 4, 'reintento con el mismo motivo no duplica');
+  assert.equal(await s.contar('transaccion'), 0);
+  assert.equal(await s.contar("cuenta_ledger WHERE tipo='INGRESO_VENTAS'"), 0, 'el rechazo hace rollback completo');
+  await s.recargar(1000);
+  await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,500)', [s.alumno]);
+  assert.equal((await cobro.cobrar(k)).ok, true);
+  await rechazo(s.venta([{ productoId: p, cantidad: 1 }]), { motivo: 'TOPE_DIARIO', saldoCentavos: 700, disponibleHoyCentavos: 200 });
+  const i = await s.uno("SELECT estado, evaluaciones FROM intento_operacion WHERE llave = $1", [k.idempotencyKey]);
+  assert.deepEqual(i, { estado: 'CONFIRMADA', evaluaciones: 3 });
+  await s.client.query("UPDATE estudiante SET activo = false");
+  await rechazo(s.venta([{ productoId: p, cantidad: 1 }]), { motivo: 'ALUMNO_INACTIVO' });
+}));
+
+test('#86: valida y fecha con el mismo reloj (inicio de la transacción) y no cuenta compras de ayer CDMX', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const p = await s.producto(100);
+  await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,200)', [s.alumno]);
+  // Compra de ayer en CDMX: no cuenta para el tope de hoy.
+  const ayer = await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 2 }]));
+  await s.client.query('ALTER TABLE transaccion DISABLE TRIGGER transaccion_inmutable');
+  await s.client.query("UPDATE transaccion SET created_at = date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City' - interval '1 second' WHERE id = $1", [ayer.transaccionId]);
+  await s.client.query('ALTER TABLE transaccion ENABLE TRIGGER transaccion_inmutable');
+  // El anticipo bloqueado 300 ms por otra sesión: la compra queda fechada antes de que se libere,
+  // con el mismo now() que usó el corte del día.
+  await s.client.query("BEGIN; SELECT 1 FROM cuenta_ledger WHERE tipo = 'ANTICIPO_ALUMNO' FOR UPDATE");
+  const pendiente = s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 2 }]));
+  await esperar(300);
+  const liberado = (await s.uno('SELECT clock_timestamp() AS t')).t;
+  await s.client.query('COMMIT');
+  const hoy = await pendiente;
+  assert.equal(hoy.ok, true, 'la compra de ayer no consume el tope de hoy');
+  assert.ok((await s.uno('SELECT created_at FROM transaccion WHERE id = $1', [hoy.transaccionId])).created_at < liberado);
+  assert.equal((await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }]))).motivo, 'TOPE_DIARIO');
+}));
