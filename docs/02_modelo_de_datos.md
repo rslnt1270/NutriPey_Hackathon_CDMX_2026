@@ -330,6 +330,17 @@ conserva el `webhook_id` y queda pendiente de investigación. Los reenvíos del 
 evento mantienen una sola fila. Los eventos con identificador de pago válido se
 deduplican por ese identificador.
 
+La deduplicación por pago va separada por origen: las filas de eventos malformados
+(`webhook_id` presente) no ocupan el lugar de la incidencia del ledger. Si el ledger
+registra después el mismo pago, por ejemplo con `MONTO_DISTINTO`, su fila trae recarga,
+monto, fecha y motivo real, y reemplaza en la vista a la fila del evento. Si el ledger
+lo registró antes, el evento malformado no agrega fila.
+
+La columna `recarga_ya_acreditada` indica si la recarga de la incidencia ya tiene
+acreditación. Para un evento sin `transactionId`, la recarga sale del `codiQrId` del
+payload. Esa fila sigue visible porque puede ser un pago distinto, pero el operador no
+debe acreditar esa recarga otra vez: debe comparar con pey y, si es otro pago, reembolsarlo.
+
 Cuando se acredita un pago previamente sin recarga o con un evento malformado,
 la confirmación retira esa incidencia de la vista. La tabla `incidencia_pago`
 conserva la evidencia histórica inmutable. Las demás discrepancias, por ejemplo

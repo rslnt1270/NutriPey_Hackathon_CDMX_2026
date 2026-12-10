@@ -261,3 +261,86 @@ test('la migración recupera incidencias procesadas antes del despliegue', () =>
   await client.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload,estado,resultado,procesado_en)
     VALUES ('msg-historico','codi.qr.payment_received','{}','PROCESADO','INCIDENCIA',now())`);
 }));
+
+const conciliar = (s, r, peyTransactionId, montoCentavos = 100) => s.acreditarRecarga({ origen: 'CODI', recargaId: r.id, evidencia: {
+  fuente: 'CONCILIADOR', webhookId: null, peyTransactionId, bankAccountId: 'ba-ficticia', montoCentavos,
+  pagadoEn: Math.floor(Date.now() / 1000), codiQrId: r.qr } });
+
+test('pago sin transactionId sigue en la bandeja y se marca cuando su recarga se acredita', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const malformado = pago(r, { transactionId: null });
+  const id = 'msg_' + randomUUID();
+  assert.equal((await enviar(s, malformado, { id })).body.resultado, 'INCIDENCIA');
+  const marca = async () => (await uno(s.client,
+    'SELECT recarga_ya_acreditada AS v FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id])).v;
+  assert.equal(await marca(), false);
+
+  const tx = 'tx-' + randomUUID();
+  const res = await Promise.all([...Array.from({ length: 3 }, () => conciliar(s, r, tx)),
+    ...Array.from({ length: 3 }, () => enviar(s, malformado, { id }))]);
+  assert.equal(new Set(res.slice(0, 3).map((x) => x.ok && x.transaccionId)).size, 1);
+  assert.ok(res.slice(3).every((x) => x.status === 200 && x.body.resultado === 'INCIDENCIA'));
+  assert.equal(await contar(s, 'incidencia_pago'), 1);
+  assert.equal(await marca(), true, 'visible pero marcada: puede ser otro pago');
+  assert.equal(await contar(s, 'transaccion'), 1);
+  assert.equal(await saldo(s), 100);
+}));
+
+test('un evento malformado no bloquea la incidencia del ledger con la causa real, en ningún orden', () => isolated(async (s) => {
+  // Primero el evento malformado y luego el conciliador con un monto distinto.
+  const r = await recarga(s);
+  const malformado = pago(r, { amount: 0.001 });
+  const id = 'msg_' + randomUUID();
+  await Promise.all(Array.from({ length: 3 }, () => enviar(s, malformado, { id })));
+  const conciliaciones = await Promise.all([...Array.from({ length: 3 }, () => conciliar(s, r, malformado.transactionId, 200)),
+    enviar(s, malformado, { id }), enviar(s, malformado)]);
+  assert.ok(conciliaciones.slice(0, 3).every((x) => !x.ok && x.motivo === 'MONTO_DISTINTO'));
+  assert.equal(await contar(s, 'incidencia_pago'), 2, 'evidencia del evento y del ledger, inmutables');
+  assert.deepEqual(await uno(s.client, `SELECT motivo, recarga_id, monto_centavos::int AS monto, pagado_en IS NOT NULL AS fecha,
+    webhook_id FROM incidencia_pago_pendiente`), { motivo: 'MONTO_DISTINTO', recarga_id: r.id, monto: 200, fecha: true, webhook_id: null });
+
+  // Orden inverso: el ledger ya registró el pago y el trigger no agrega otra fila.
+  const r2 = await recarga(s);
+  const otro = pago(r2, { amount: 0.001 });
+  await Promise.all(Array.from({ length: 3 }, () => conciliar(s, r2, otro.transactionId, 200)));
+  const id2 = 'msg_' + randomUUID();
+  await Promise.all(Array.from({ length: 3 }, () => enviar(s, otro, { id: id2 })));
+  assert.equal(Number((await uno(s.client, 'SELECT count(*) AS n FROM incidencia_pago WHERE pey_transaction_id=$1',
+    [otro.transactionId])).n), 1);
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 2);
+  assert.equal(await contar(s, 'transaccion'), 0);
+}));
+
+test('con los grants de roles.sql, la app cierra en INCIDENCIA y el trigger registra una sola fila', () => isolated(async (s) => {
+  const roles = await readFile(new URL('../infrastructure/postgres/roles.sql', import.meta.url), 'utf8');
+  const grants = Object.fromEntries([...roles.matchAll(/\('(\w+)', '([^']+)'\)/g)].map((m) => [m[1], m[2]]));
+  const schema = (await uno(s.client, 'SELECT current_schema() AS s')).s;
+  const rol = 'app_' + randomUUID().replaceAll('-', '');
+  await s.client.query(`CREATE ROLE ${rol} NOLOGIN NOINHERIT; GRANT USAGE ON SCHEMA ${schema} TO ${rol}`);
+  try {
+    for (const tabla of ['webhook_evento', 'incidencia_pago']) {
+      await s.client.query(`GRANT ${grants[tabla]} ON ${schema}.${tabla} TO ${rol}`);
+    }
+    await s.client.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload) VALUES ('msg-rol','codi.qr.payment_received','{}')`);
+    const comoApp = async (sql) => {
+      const c = await s.pool.connect();
+      try {
+        await c.query(`SET ROLE ${rol}`);
+        return await c.query(sql).then(() => 'ok', (e) => e.code);
+      } finally {
+        await c.query('RESET ROLE');
+        c.release();
+      }
+    };
+    const cerrar = `UPDATE webhook_evento SET estado='PROCESADO', resultado='INCIDENCIA', intentos=intentos+1, procesado_en=now()
+      WHERE webhook_id='msg-rol' AND estado='PENDIENTE'`;
+    assert.deepEqual(await Promise.all(Array.from({ length: 3 }, () => comoApp(cerrar))), ['ok', 'ok', 'ok']);
+    assert.equal(await comoApp("INSERT INTO incidencia_pago(webhook_id,fuente,motivo) VALUES ('msg-rol','WEBHOOK','REVISION_MANUAL')"), '42501');
+    assert.equal(await comoApp('SELECT registrar_incidencia_webhook(e) FROM webhook_evento e'), '42501');
+    assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id, motivo FROM incidencia_pago'),
+      { webhook_id: 'msg-rol', pey_transaction_id: null, motivo: 'REVISION_MANUAL' });
+    assert.equal(await contar(s, 'incidencia_pago'), 1);
+  } finally {
+    await s.client.query(`DROP OWNED BY ${rol}; DROP ROLE ${rol}`);
+  }
+}));

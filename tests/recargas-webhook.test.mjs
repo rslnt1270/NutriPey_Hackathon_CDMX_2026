@@ -48,7 +48,7 @@ async function acreditar(db, s, recargaId, pago, monto) {
   try {
     const r = await uno(db, 'SELECT * FROM recarga WHERE id=$1 FOR UPDATE', [recargaId]);
     const incidencia = async (motivo) => db.query(`INSERT INTO incidencia_pago(pey_transaction_id,recarga_id,fuente,motivo,monto_centavos)
-      VALUES ($1,$2,'WEBHOOK',$3,$4) ON CONFLICT (pey_transaction_id) DO NOTHING`, [pago, recargaId, motivo, monto]);
+      VALUES ($1,$2,'WEBHOOK',$3,$4) ON CONFLICT (pey_transaction_id) WHERE webhook_id IS NULL DO NOTHING`, [pago, recargaId, motivo, monto]);
     const v = await uno(db, 'SELECT * FROM acreditacion_recarga WHERE recarga_id=$1', [recargaId]);
     if (v) {
       if (v.pey_transaction_id !== pago) await incidencia('PAGO_ADICIONAL');
