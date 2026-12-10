@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { ErrorEntrada, ErrorIdempotencia, ErrorNoAutorizado } from '../src/server/ledger/index.ts';
+import { crearRecargas } from '../src/server/ledger/recargas.ts';
 import { crearReembolsos } from '../src/server/ledger/reembolsos.ts';
 
 // #29: registrarReembolso contra PostgreSQL real. Datos ficticios; no se mueve dinero real.
@@ -130,12 +131,17 @@ test('concurrencia: dos reembolsos que juntos exceden el saldo, pasa uno; 20 de 
   assert.deepEqual(dos.map((x) => x.ok).sort(), [false, true]);
   assert.equal(dos.find((x) => !x.ok).motivo, 'SALDO_INSUFICIENTE');
   assert.equal(await saldo(s), 400);
-  await fondear(s, 100);
+  // Dos llaves con la misma referencia a la vez: un reembolso; la otra, 409 tras el 23505 y el reintento.
+  const misma = await Promise.allSettled([1, 2].map(() => s.ledger.registrarReembolso(entrada(s, { referenciaTransferencia: 'MISMA29' }))));
+  assert.deepEqual(misma.map((x) => x.status).sort(), ['fulfilled', 'rejected']);
+  assert.ok(misma.find((x) => x.status === 'rejected').reason instanceof ErrorIdempotencia);
+  assert.equal(await saldo(s), 300);
+  await fondear(s, 200);
   const veinte = await Promise.all(Array.from({ length: 20 }, () => s.ledger.registrarReembolso(entrada(s))));
   assert.equal(veinte.filter((x) => x.ok).length, 5);
   assert.ok(veinte.filter((x) => !x.ok).every((x) => x.motivo === 'SALDO_INSUFICIENTE'));
   assert.equal(await saldo(s), 0);
-  assert.deepEqual([await contar(s, "transaccion WHERE tipo='REEMBOLSO'"), await contar(s, 'reembolso')], [6, 6]);
+  assert.deepEqual([await contar(s, "transaccion WHERE tipo='REEMBOLSO'"), await contar(s, 'reembolso')], [7, 7]);
   await partidaYReconstruccion(s);
 }));
 
@@ -167,4 +173,21 @@ test('entrada inválida da 400 antes de abrir la transacción', () => isolated(a
   }
   assert.equal((await s.ledger.registrarReembolso(entrada(s, { montoCentavos: 1_000_000 }))).ok, true, 'el tope exacto se admite');
   assert.equal(await contar(s, 'intento_operacion'), 1);
+}));
+
+test('reembolsos y acreditarRecarga simultáneos sobre el mismo alumno: sin interbloqueo, saldo = asientos', () => isolated(async (s) => {
+  await s.client.query("UPDATE cooperativa SET clabe='000000000000000029', pey_bank_account_id='ba-29', codi_status='ACTIVE' WHERE id=$1", [s.coop]);
+  await fondear(s, 500);
+  const qrs = (await s.client.query(`INSERT INTO recarga(escuela_id,cooperativa_id,estudiante_id,metodo,monto_centavos,pey_codi_qr_id,expira_en)
+    SELECT $1,$2,$3,'CODI_QR',100,'qr29-'||g, now()+interval '10 minutes' FROM generate_series(1,8) g RETURNING id, pey_codi_qr_id AS qr`,
+  [s.escuela, s.coop, s.alumno])).rows;
+  const pagadoEn = Math.floor(Date.now() / 1000);
+  const recargas = crearRecargas(s.pool);
+  const res = await Promise.all([...qrs.map((r) => recargas.acreditarRecarga({ origen: 'CODI', recargaId: r.id, evidencia: {
+    fuente: 'CONCILIADOR', peyTransactionId: 'tx-' + randomUUID(), bankAccountId: 'ba-29', montoCentavos: 100, pagadoEn, codiQrId: r.qr, webhookId: null } })),
+  ...Array.from({ length: 8 }, () => s.ledger.registrarReembolso(entrada(s)))]);
+  assert.ok(res.slice(0, 8).every((x) => x.ok), 'las 8 recargas acreditan');
+  assert.ok(res.slice(8).every((x) => x.ok || x.motivo === 'SALDO_INSUFICIENTE'));
+  assert.equal(await saldo(s), 500 + 800 - 100 * res.slice(8).filter((x) => x.ok).length);
+  await partidaYReconstruccion(s);
 }));

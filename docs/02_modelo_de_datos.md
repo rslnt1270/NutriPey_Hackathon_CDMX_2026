@@ -327,3 +327,4 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 
 - `UNIQUE (cooperativa_id, referencia_transferencia)`: una transferencia real se registra una sola vez. Repetirla con otra llave da `ErrorIdempotencia` (409) sin efecto.
 - Idempotencia con `INTENTO_OPERACION` (`operacion = 'REEMBOLSO'`); el alta ya exige ADMIN activo. La referencia rechaza 16 o 18 dígitos (tarjeta o CLABE).
+- `BANCO` puede quedar negativo (por ejemplo, un anticipo que vino solo de efectivo y se reembolsa por SPEI); la partida doble por cooperativa se mantiene. Pendiente de #16: al comparar `BANCO` contra pey, el conciliador debe descontar los reembolsos hechos fuera de pey.
