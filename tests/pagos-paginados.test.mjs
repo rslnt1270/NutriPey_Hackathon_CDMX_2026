@@ -11,7 +11,7 @@ function peyFalso(respuestas) {
     assert.equal(init.method, 'GET');
     urls.push(url);
     const [status, cuerpo] = respuestas.shift() ?? [500, { error: { type: 'SIN_RESPUESTA_SIMULADA' } }];
-    return new Response(JSON.stringify(cuerpo), { status, headers: { 'Content-Type': 'application/json' } });
+    return new Response(typeof cuerpo === 'string' ? cuerpo : JSON.stringify(cuerpo), { status, headers: { 'Content-Type': 'application/json' } });
   };
   return { urls, cliente: crearClientePey({ apiKey: 'clave-de-prueba', fetch }) };
 }
@@ -102,6 +102,35 @@ test('respuesta mal formada es RESPUESTA_INVALIDA; amount no convertible da mont
   const { cliente } = peyFalso([pagina([pago('01A', 0.001), pago('01B', -1), pago('01C', '1.00'), pago('01D', 0.1)])]);
   const pagos = await recolectar(recorrerPagosDeCuenta(cliente, 'ba-1'));
   assert.deepEqual(pagos.map((p) => p.montoCentavos), [null, null, null, 10]);
+});
+
+test('amount con más precisión de la que conserva JSON.parse da montoCentavos null', async () => {
+  // JSON.parse convierte estos literales en 1, 10.5 o 0.01; el literal tiene más de 2 decimales.
+  const literales = ['1.0000000000000001', '10.500000000000001', '0.010000000000000001', '1.000', '1e0', '100E-2'];
+  const items = literales.map((a, i) => `{"id":"02${i}","status":"PAID","amount":${a}}`);
+  const cuerpo = `{"items":[${items.join(',')},{"id":"03A","status":"PAID","amount":1.5}],"nextToken":null}`;
+  for (const recorrer of [(c) => recorrerPagosDeCuenta(c, 'ba-1'), (c) => recorrerPagosDeQr(c, 'qr-1')]) {
+    const { cliente } = peyFalso([[200, cuerpo]]);
+    const pagos = await recolectar(recorrer(cliente));
+    assert.deepEqual(pagos.map((p) => p.montoCentavos), [...literales.map(() => null), 150]);
+    assert.equal(pagos[0].transaccion.amount, 1);
+  }
+});
+
+test('cuenta solo acepta PAID: PENDING es RESPUESTA_INVALIDA', async () => {
+  const { cliente } = peyFalso([pagina([pago('01A'), pago('01B', 0.01, 'PENDING')])]);
+  const vistos = [];
+  await assert.rejects(async () => {
+    for await (const p of recorrerPagosDeCuenta(cliente, 'ba-1')) vistos.push(p.transaccion.id);
+  }, (e) => e instanceof ErrorPey && e.status === 200 && e.tipo === 'RESPUESTA_INVALIDA');
+  // La página se valida completa antes de entregar sus pagos.
+  assert.deepEqual(vistos, []);
+});
+
+test('QR acepta PENDING y PAID en la misma página', async () => {
+  const { cliente } = peyFalso([pagina([pago('01A', 0.01, 'PENDING'), pago('01B', 0.01, 'PAID')])]);
+  const pagos = await recolectar(recorrerPagosDeQr(cliente, 'qr-1'));
+  assert.deepEqual(pagos.map((p) => [p.transaccion.id, p.transaccion.status, p.montoCentavos]), [['01A', 'PENDING', 1], ['01B', 'PAID', 1]]);
 });
 
 test('ids vacíos se rechazan antes de llamar a pey', () => {
