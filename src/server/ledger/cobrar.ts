@@ -183,7 +183,8 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
     // 6. Evaluador de Campus, puro y síncrono. Si lanza o devuelve algo corrupto: rollback y ErrorInterno.
     let r: ResultadoReglas;
     try {
-      r = evaluador(congelada(datos), congelada({ items: e.items }));
+      // Copia de la salida: un getter o Proxy no puede dar un valor a verificar y otro al cobrar.
+      r = structuredClone(evaluador(congelada(datos), congelada({ items: e.items })));
     } catch (causa) {
       // Sin el mensaje original: podría traer alérgenos (reglas.md §4). Solo el tipo de error.
       throw new ErrorInterno('El evaluador de reglas falló', { cause: { name: (causa as Error | null)?.name ?? typeof causa } });

@@ -69,7 +69,7 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
       return resultado;
     } catch (error) {
       const code = codigoSql(error);
-      roto = code === undefined && !esDelLedger(error);
+      roto ||= code === undefined && !esDelLedger(error);
       if (!enCommit) await cliente.query('ROLLBACK').catch(() => { roto = true; });
       if (esDelLedger(error)) throw error;
       if (!enCommit && code && (REINTENTO_SEGURO.has(code) || code === '23505')) {

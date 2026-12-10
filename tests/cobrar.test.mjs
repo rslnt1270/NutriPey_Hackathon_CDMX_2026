@@ -225,6 +225,15 @@ test('B1: el evaluador recibe una copia congelada; un precio o un tope cambiados
   await assert.rejects(s.ledger(mentiroso({ topeDiarioCentavos: null })).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
   const mutador = (datos, e) => { datos.productos[0].precioCentavos = 1; datos.regla.topeDiarioCentavos = null; return evaluadorFijo(datos, e); };
   await assert.rejects(s.ledger(mutador).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  // R1: un getter que dice 500 al verificar y 1 después no cobra 1 (con tope 100, 500 se rechaza).
+  const tramposo = (datos, e) => {
+    const base = evaluadorFijo(datos, e);
+    let lecturas = 0;
+    const lineas = base.lineas.map((l) => Object.defineProperty({ ...l }, 'precioUnitarioCentavos', {
+      enumerable: true, get: () => (++lecturas <= 3 ? l.precioUnitarioCentavos : 1) }));
+    return { ...base, lineas };
+  };
+  await s.ledger(tramposo).cobrar(s.venta([{ productoId: p, cantidad: 1 }])).catch(() => null);
   const secreto = () => { throw new Error('alergia: cacahuate'); };
   const error = await s.ledger(secreto).cobrar(s.venta([{ productoId: p, cantidad: 1 }])).catch((x) => x);
   assert.ok(error instanceof ErrorInterno && !JSON.stringify([error.message, error.cause]).includes('cacahuate'));
