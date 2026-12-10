@@ -9,7 +9,7 @@ import { ErrorEntrada, ErrorInterno, type EvidenciaCodi, type ResultadoAcreditac
 const PAGO_QR = 'codi.qr.payment_received';
 const PAGO_PN = 'codi.pn.payment_received';
 /** gen_random_uuid nunca produce el UUID nulo: con él acreditarRecarga deja RECARGA_NO_ENCONTRADA. */
-const SIN_RECARGA = '00000000-0000-0000-0000-000000000000';
+export const SIN_RECARGA = '00000000-0000-0000-0000-000000000000';
 
 export type ResultadoWebhook = 'ACREDITADO' | 'DUPLICADO' | 'SIN_RECARGA' | 'INCIDENCIA' | 'IGNORADO';
 
@@ -63,8 +63,8 @@ function evidenciaDe(p: Record<string, unknown>, webhookId: string, qr: boolean,
   };
 }
 
-/** QR por pey_codi_qr_id; push por pey_transaction_id. Solo lectura. */
-async function buscarRecarga(db: pg.Pool, e: EvidenciaCodi, qr: boolean): Promise<string> {
+/** QR por pey_codi_qr_id; push por pey_transaction_id. Solo lectura. La usa también el conciliador (#16). */
+export async function buscarRecarga(db: pg.Pool, e: EvidenciaCodi, qr: boolean): Promise<string> {
   if (qr && e.codiQrId === null) return SIN_RECARGA;
   const [columna, valor] = qr ? ['pey_codi_qr_id', e.codiQrId] : ['pey_transaction_id', e.peyTransactionId];
   const fila = (await db.query<{ id: string }>(`SELECT id FROM recarga WHERE ${columna} = $1`, [valor])).rows[0];
