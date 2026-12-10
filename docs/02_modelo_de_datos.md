@@ -320,3 +320,10 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 - Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
 - Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
 - `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.
+
+## 8. Reembolso manual (#29)
+
+`20261210_1200_reembolso.sql` crea `REEMBOLSO`, la auditoría de `registrarReembolso` (RN-05): una fila por transacción `REEMBOLSO` con `operador_id`, `referencia_transferencia` (clave de rastreo SPEI, hasta 30 alfanuméricos, guardada en mayúsculas), `motivo` y `registrado_en` (lo fija la BD). Es de solo inserción.
+
+- `UNIQUE (cooperativa_id, referencia_transferencia)`: una transferencia real se registra una sola vez. Repetirla con otra llave da `ErrorIdempotencia` (409) sin efecto.
+- Idempotencia con `INTENTO_OPERACION` (`operacion = 'REEMBOLSO'`); el alta ya exige ADMIN activo. La referencia rechaza 16 o 18 dígitos (tarjeta o CLABE).

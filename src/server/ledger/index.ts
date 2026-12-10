@@ -110,3 +110,5 @@ export function respuestaDeError(error: unknown): { status: number; body: Record
 // Funciones del contrato. Se agregan conforme se fusiona cada issue (#7, #10, #29).
 export { acreditarRecarga } from './recargas.ts';
 export type { EvidenciaCodi, MotivoRechazoRecarga, ResultadoAcreditacion } from './recargas.ts';
+export { registrarReembolso } from './reembolsos.ts';
+export type { EntradaReembolso, MotivoReembolso, ResultadoReembolso } from './reembolsos.ts';
