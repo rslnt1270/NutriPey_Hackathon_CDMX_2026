@@ -209,10 +209,16 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
   /** ledger.md §1 paso 4 y §4: otra transacción; CONFIRMADA es absorbente. */
   async function registrarRechazo(c: pg.PoolClient, e: Entrada, intentoId: string, r: Rechazo): Promise<ResultadoCobro> {
     const intento = (await c.query('SELECT estado, resultado FROM intento_operacion WHERE id = $1 FOR UPDATE', [intentoId])).rows[0];
-    await c.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos,ocurrido_en)
+    const nuevo = await c.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos,ocurrido_en)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (intento_id, motivo) DO NOTHING RETURNING id`,
       [intentoId, e.cooperativaId, r.escuelaId, r.estudianteId, r.respuesta.motivo, r.reglas, r.productos, r.instante]);
-    // RF-18 (conteo_bloqueo de PRODUCTO_BLOQUEADO) llega en la siguiente entrega de #10.
+    // RF-18: un incremento por código distinto, solo la primera vez que se registra el hecho.
+    if (nuevo.rowCount === 1 && r.alergenos.length > 0) {
+      await c.query(`INSERT INTO conteo_bloqueo(cooperativa_id,fecha_cdmx,alergeno)
+        SELECT $1, ($2::timestamptz AT TIME ZONE 'America/Mexico_City')::date, a FROM unnest($3::text[]) a
+        ON CONFLICT (cooperativa_id, fecha_cdmx, alergeno) DO UPDATE SET n = conteo_bloqueo.n + 1`,
+      [e.cooperativaId, r.instante, r.alergenos]);
+    }
     if (intento.estado === 'CONFIRMADA') return intento.resultado;
     await c.query(`UPDATE intento_operacion SET estado = 'RECHAZADA', evaluaciones = evaluaciones + 1, ultimo_motivo = $2
       WHERE id = $1`, [intentoId, r.respuesta.motivo]);

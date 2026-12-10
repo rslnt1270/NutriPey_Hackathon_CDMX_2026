@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
-import { ErrorIdempotencia, ErrorNoAutorizado } from '../src/server/ledger/index.ts';
+import { ErrorEntrada, ErrorIdempotencia, ErrorInterno, ErrorNoAutorizado, ErrorReintentable } from '../src/server/ledger/index.ts';
 import { crearCobrar } from '../src/server/ledger/cobrar.ts';
 
 // #10: cobrar contra PostgreSQL real con un evaluador fijo local (no se importa src/server/reglas/).
@@ -99,6 +99,14 @@ test('20 cobros concurrentes sobre saldo para 5: exactamente 5 aprobados y saldo
   assert.equal(await s.contar("transaccion WHERE tipo='COMPRA'"), 5);
 }));
 
+test('misma llave en paralelo: un solo efecto', () => isolated(async (s) => {
+  await s.recargar(500);
+  const entrada = s.venta([{ productoId: await s.producto(100), cantidad: 1 }]);
+  const rs = await Promise.all(Array.from({ length: 5 }, () => s.ledger().cobrar(entrada)));
+  assert.ok(rs.every((r) => r.ok && r.transaccionId === rs[0].transaccionId));
+  assert.equal(await s.saldo(), 400);
+}));
+
 test('rechazos sin asientos, auditados una vez por motivo; tras recargar, la misma llave aprueba', () => isolated(async (s) => {
   const [p, oculto, caro] = [await s.producto(300), await s.producto(100, false), await s.producto(1_000_000)];
   const cobro = s.ledger();
@@ -122,6 +130,47 @@ test('rechazos sin asientos, auditados una vez por motivo; tras recargar, la mis
   await rechazo(s.venta([{ productoId: p, cantidad: 1 }]), { motivo: 'ALUMNO_INACTIVO' });
 }));
 
+test('PRODUCTO_BLOQUEADO: productos a retirar, conteo RF-18 una vez por hecho y sin códigos en auditoría', () => isolated(async (s) => {
+  const [a, b] = [await s.producto(100), await s.producto(100)];
+  const cobro = s.ledger(() => ({ ok: false, motivo: 'PRODUCTO_BLOQUEADO', productos: [a, b], reglas: ['ALERGENO'], alergenosParaConteo: ['lacteos', 'lacteos'] }));
+  const k = s.venta([{ productoId: a, cantidad: 1 }, { productoId: b, cantidad: 1 }]);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await cobro.cobrar(k), { ok: false, motivo: 'PRODUCTO_BLOQUEADO', productosARetirar: [a, b] });
+  await cobro.cobrar(s.venta(k.items));
+  assert.deepEqual((await s.client.query('SELECT alergeno, n::int FROM conteo_bloqueo')).rows, [{ alergeno: 'lacteos', n: 2 }]);
+  assert.deepEqual(await s.uno('SELECT reglas FROM auditoria_rechazo LIMIT 1'), { reglas: ['ALERGENO'] });
+}));
+
+test('salida corrupta o excepción del evaluador: ErrorInterno sin asientos', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const [p, q] = [await s.producto(100), await s.producto(100)];
+  const linea = (extra = {}) => ({ productoId: p, cantidad: 1, precioUnitarioCentavos: 100, ...extra });
+  const salidas = [
+    { ok: true, lineas: [], topeDiarioCentavos: null },
+    { ok: true, lineas: [linea(), linea({ productoId: q })], topeDiarioCentavos: null },
+    { ok: true, lineas: [linea({ cantidad: 2 })], topeDiarioCentavos: null },
+    ...[0, 1.5, -100, 99].map((precio) => ({ ok: true, lineas: [linea({ precioUnitarioCentavos: precio })], topeDiarioCentavos: null })),
+    { ok: true, lineas: [linea()], topeDiarioCentavos: 5 },
+    { ok: false, motivo: 'PRODUCTO_NO_DISPONIBLE', productos: [] },
+    { ok: false, motivo: 'PRODUCTO_BLOQUEADO', productos: [q], reglas: ['ALERGENO'], alergenosParaConteo: [] },
+    { ok: false, motivo: 'PRODUCTO_BLOQUEADO', productos: [p], reglas: ['ALERGENO'], alergenosParaConteo: ['Lácteos'] },
+  ];
+  for (const salida of salidas) await assert.rejects(s.ledger(() => salida).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  await assert.rejects(s.ledger(() => { throw new Error('dato corrupto'); }).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  assert.equal(await s.contar('transaccion WHERE tipo = \'COMPRA\''), 0);
+  assert.equal(await s.contar('auditoria_rechazo'), 0);
+}));
+
+test('fallo de la auditoría del rechazo da 503; el reintento con la misma llave la registra una vez', () => isolated(async (s) => {
+  const k = s.venta([{ productoId: await s.producto(100), cantidad: 1 }]);
+  await s.client.query(`CREATE FUNCTION falla() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'inyectado'; END $$;
+    CREATE TRIGGER falla BEFORE INSERT ON auditoria_rechazo FOR EACH ROW EXECUTE FUNCTION falla()`);
+  await assert.rejects(s.ledger().cobrar(k), ErrorReintentable);
+  await s.client.query('DROP TRIGGER falla ON auditoria_rechazo');
+  assert.equal((await s.ledger().cobrar(k)).motivo, 'SALDO_INSUFICIENTE');
+  assert.equal(await s.contar('auditoria_rechazo'), 1);
+  await assert.rejects(s.ledger().cobrar({ ...k, items: [{ ...k.items[0], cantidad: 2 }] }), ErrorIdempotencia);
+}));
+
 test('#86: valida y fecha con el mismo reloj (inicio de la transacción) y no cuenta compras de ayer CDMX', () => isolated(async (s) => {
   await s.recargar(1000);
   const p = await s.producto(100);
@@ -142,4 +191,26 @@ test('#86: valida y fecha con el mismo reloj (inicio de la transacción) y no cu
   assert.equal(hoy.ok, true, 'la compra de ayer no consume el tope de hoy');
   assert.ok((await s.uno('SELECT created_at FROM transaccion WHERE id = $1', [hoy.transaccionId])).created_at < liberado);
   assert.equal((await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }]))).motivo, 'TOPE_DIARIO');
+}));
+
+test('entrada inválida da ErrorEntrada antes de tocar la base', () => isolated(async (s) => {
+  const p = randomUUID();
+  for (const items of [[], [{ productoId: p, cantidad: 1.5 }], [{ productoId: p, cantidad: '1' }], [{ productoId: p, cantidad: 51 }],
+    [{ productoId: p, cantidad: 1 }, { productoId: p.toUpperCase(), cantidad: 1 }], [{ productoId: 'x', cantidad: 1 }]]) {
+    await assert.rejects(s.ledger().cobrar(s.venta(items)), ErrorEntrada);
+  }
+  await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { idempotencyKey: 'k' })), ErrorEntrada);
+  await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { tokenCredencial: '' })), ErrorEntrada);
+  assert.equal(await s.contar('intento_operacion'), 0);
+}));
+
+test('cooperativa hermana de la escuela: el anticipo es de otra cooperativa y el cobro es CREDENCIAL_INVALIDA', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const hermana = (await s.uno("INSERT INTO cooperativa(escuela_id,nombre,tipo_titular) VALUES ($1,'B','PERSON') RETURNING id", [s.escuela])).id;
+  const op = (await s.uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'Caja B','CAJERO') RETURNING id", [hermana])).id;
+  const p = (await s.uno("INSERT INTO producto(cooperativa_id,nombre,precio_centavos,categoria,publicable) VALUES ($1,'Agua',100,'BEBIDA',true) RETURNING id", [hermana])).id;
+  const r = await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op, cooperativaId: hermana }));
+  assert.deepEqual(r, { ok: false, motivo: 'CREDENCIAL_INVALIDA' });
+  assert.equal(await s.saldo(), 1000);
+  await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op })), ErrorNoAutorizado);
 }));
