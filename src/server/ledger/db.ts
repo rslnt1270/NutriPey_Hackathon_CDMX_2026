@@ -60,7 +60,7 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
     // transaction_timeout termina la sesión mientras el cliente está prestado: sin este listener el
     // 'error' del socket sería una excepción no atrapada. La consulta en curso ya falla por su lado.
     const alCaer = () => { roto = true; };
-    cliente.on('error', alCaer);
+    cliente.on?.('error', alCaer); // opcional: los dobles de prueba envuelven solo query y release
     try {
       await cliente.query('BEGIN');
       const resultado = await fn(cliente);
@@ -82,7 +82,7 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
       if (enCommit || esTransitorio(error)) throw new ErrorReintentable(undefined, { cause: error });
       throw new ErrorInterno('Error permanente del ledger', { cause: error });
     } finally {
-      cliente.off('error', alCaer);
+      cliente.off?.('error', alCaer);
       cliente.release(roto);
     }
   }
