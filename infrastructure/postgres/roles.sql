@@ -93,9 +93,11 @@ BEGIN
         ('tutor', 'SELECT, INSERT (id, nombre_completo, telefono, umbral_saldo_bajo_centavos),
             UPDATE (nombre_completo, telefono, umbral_saldo_bajo_centavos)'),
         ('regla_tutor', 'SELECT'),
-        -- #10: cobrar lee credencial y producto y escribe detalle_venta. El alta y la edición
-        -- (#14, #17) declaran sus propios permisos cuando existan.
-        ('credencial', 'SELECT'),
+        -- #10: cobrar lee credencial y producto y escribe detalle_venta. La edición del catálogo (#17)
+        -- declara sus permisos cuando exista. Credencial: alta de #14 (INVENTARIO o ACTIVA) y cambio
+        -- de status con las transiciones de credencial_proteger; nunca UPDATE de token_hash ni de
+        -- estudiante_id (reasignar = BAJA y alta nueva). Las fechas las fija la BD.
+        ('credencial', 'SELECT, INSERT (id, estudiante_id, tipo, token_hash, uid_hash, status), UPDATE (status)'),
         ('producto', 'SELECT'),
         ('detalle_venta', 'SELECT, INSERT (id, transaccion_id, cooperativa_id, producto_id, cantidad, precio_unitario_centavos)'),
         ('tutor_estudiante', 'SELECT, INSERT (id, tutor_id, estudiante_id, puede_configurar_reglas),

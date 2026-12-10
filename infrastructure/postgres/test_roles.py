@@ -145,6 +145,57 @@ class Roles(unittest.TestCase):
                 self.assertIn('42501', p.stderr)
         self.assertEqual(self.sql(f"SELECT tope_diario_centavos FROM regla_tutor WHERE estudiante_id='{a}'").stdout.strip(), '2500')
 
+    def test_venta_10_con_rol_app(self):
+        # Nombre tras test_movimiento: este deja cuentas ANTICIPO que aquella cuenta por tipo.
+        if self.sql("SELECT to_regclass('public.credencial') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migración de #10')
+        e, c, a, p, b, n, t, k, r, z = (f'00000000-0000-0000-0000-0000000010{n}' for n in range(11, 21))
+        h = lambda x: f"decode(repeat('{x}',32),'hex')"
+        self.sql(f"""
+          INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{e}','SIMULADA10','Simulada');
+          INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ('{c}','{e}','Simulada','PERSON');
+          INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ('{a}','{e}','SIMULADA10','Simulado');
+          INSERT INTO producto(id,cooperativa_id,nombre,precio_centavos,categoria,publicable) VALUES ('{p}','{c}','Agua',1,'BEBIDA',true);""")
+        # Alta por columnas (#14), cambio de status y compra con detalle: el bloqueo del trigger corre como dueño.
+        self.sql(f"""
+          INSERT INTO credencial(id,estudiante_id,tipo,token_hash,uid_hash,status) VALUES ('{k}','{a}','NFC_NTAG21X',{h('a1')},{h('b1')},'ACTIVA');
+          INSERT INTO credencial(tipo,token_hash) VALUES ('NFC_NTAG21X',{h('a2')});
+          UPDATE credencial SET status='SUSPENDIDA' WHERE id='{k}';
+          UPDATE credencial SET status='ACTIVA' WHERE id='{k}';
+          UPDATE credencial SET status='BAJA' WHERE status='INVENTARIO';
+          INSERT INTO cuenta_ledger(id,escuela_id,cooperativa_id,estudiante_id,tipo) VALUES
+            ('{b}','{e}','{c}','{a}','ANTICIPO_ALUMNO'), ('{n}','{e}','{c}',NULL,'INGRESO_VENTAS');""", 'nutripey_app')
+        self.sql(f"""
+          INSERT INTO cuenta_ledger(id,escuela_id,cooperativa_id,tipo) VALUES ('{z}','{e}','{c}','BANCO');
+          BEGIN;
+          SELECT id FROM cuenta_ledger WHERE id IN ('{z}','{b}') ORDER BY id FOR UPDATE;
+          INSERT INTO transaccion(id,escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
+            VALUES ('{r}','{e}','{c}','{a}','RECARGA_CODI','rec10',1);
+          INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
+            VALUES ('{r}','{c}','{z}','DEBITO',1), ('{r}','{c}','{b}','CREDITO',1);
+          COMMIT;""", 'nutripey_app')
+        self.sql(f"""
+          BEGIN;
+          SELECT id FROM cuenta_ledger WHERE id IN ('{b}','{n}') ORDER BY id FOR UPDATE;
+          INSERT INTO transaccion(id,escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
+            VALUES ('{t}','{e}','{c}','{a}','COMPRA','compra10',1);
+          INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
+            VALUES ('{t}','{c}','{b}','DEBITO',1), ('{t}','{c}','{n}','CREDITO',1);
+          INSERT INTO detalle_venta(transaccion_id,cooperativa_id,producto_id,cantidad,precio_unitario_centavos) VALUES ('{t}','{c}','{p}',1,1);
+          COMMIT;""", 'nutripey_app')
+        self.assertEqual(self.sql(f"SELECT count(*) FROM detalle_venta WHERE transaccion_id='{t}'").stdout.strip(), '1')
+        self.assertEqual(self.sql("SELECT count(*) FROM credencial WHERE status='BAJA' AND revocada_en IS NOT NULL").stdout.strip(), '1')
+        p_inv = self.sql(f"\\set VERBOSITY sqlstate\nUPDATE credencial SET status='INVENTARIO' WHERE id='{k}'", 'nutripey_app', ok=False)
+        self.assertIn('55000', p_inv.stderr, 'el trigger rechaza transiciones inválidas también para la app')
+        for attack in [f"UPDATE producto SET precio_centavos=2 WHERE id='{p}'", f"UPDATE credencial SET token_hash={h('cc')} WHERE id='{k}'",
+                       f"UPDATE credencial SET estudiante_id='{a}' WHERE id='{k}'", f"UPDATE credencial SET revocada_en=now() WHERE id='{k}'",
+                       f"INSERT INTO credencial(tipo,token_hash,vinculada_en) VALUES ('QR',{h('dd')},now())",
+                       "INSERT INTO producto(cooperativa_id) VALUES (NULL)", 'DELETE FROM credencial', 'TRUNCATE credencial CASCADE',
+                       'UPDATE detalle_venta SET cantidad=2', 'DELETE FROM detalle_venta']:
+            with self.subTest(sql=attack):
+                p_ = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
+                self.assertIn('42501', p_.stderr)
+
     def test_movimiento_con_rol_app(self):
         if not self.ledger:
             self.skipTest('requiere migración #57 para movimientos')
