@@ -93,6 +93,11 @@ BEGIN
         ('tutor', 'SELECT, INSERT (id, nombre_completo, telefono, umbral_saldo_bajo_centavos),
             UPDATE (nombre_completo, telefono, umbral_saldo_bajo_centavos)'),
         ('regla_tutor', 'SELECT'),
+        -- #10: cobrar lee credencial y producto y escribe detalle_venta. El alta y la edición
+        -- (#14, #17) declaran sus propios permisos cuando existan.
+        ('credencial', 'SELECT'),
+        ('producto', 'SELECT'),
+        ('detalle_venta', 'SELECT, INSERT (id, transaccion_id, cooperativa_id, producto_id, cantidad, precio_unitario_centavos)'),
         ('tutor_estudiante', 'SELECT, INSERT (id, tutor_id, estudiante_id, puede_configurar_reglas),
             UPDATE (puede_configurar_reglas, revocado_en)')
     ) AS t(tabla, permisos) WHERE to_regclass('public.' || tabla) IS NOT NULL LOOP

@@ -332,3 +332,12 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 ## 8. Lectura de saldo (#7)
 
 `saldo` (`src/server/ledger/saldo.ts`) autoriza con el vínculo o el operador bloqueados `FOR SHARE`, unidos con `estudiante` y `cooperativa` para comprobar el ámbito. CAJERO y ADMIN activos leen. Saldo, gasto de hoy y tope salen de una sola sentencia. `gastadoHoyCentavos` suma las compras del día en `America/Mexico_City` que no tienen reverso, así que anular una compra de ayer no amplía el tope de hoy. Si el alumno todavía no tiene cuenta de anticipo, el saldo es 0; si su cuenta es de otra cooperativa, la respuesta es 403. Sin fila en `regla_tutor`, el tope es nulo.
+
+## 9. Credencial, producto y detalle de venta (#10)
+
+`20261210_1200_credencial_producto_venta.sql` crea lo mínimo que lee y escribe `cobrar`. La crea Pagos, como #66; #14 y #17 construyen el alta de credenciales, el catálogo y sus permisos de escritura encima, sin volver a crear las tablas.
+
+- `CREDENCIAL.token_hash` es `bytea` de 32 bytes (SHA-256 del token) y único; el token crudo no se guarda. Solo `INVENTARIO` no tiene alumno. Por ahora solo se admiten `NFC_NTAG21X` y `QR`: `NFC_NTAG424` (llave SDM y contador) llega con el verificador de `src/lib/nfc/`, para que ningún cobro omita una verificación que aún no existe.
+- `PRODUCTO.precio_centavos` va de 1 a 1,000,000 (sin precio 0 en el MVP). Sellos, leyendas, alérgenos y categoría son listas cerradas; con sellos o leyendas no es publicable.
+- `DETALLE_VENTA` lleva `cooperativa_id` para las FKs compuestas con la transacción y el producto, no repite producto en una venta y solo admite `INSERT`. Un trigger diferido exige que cuelgue de una `COMPRA` y que `Σ cantidad × precio_unitario_centavos` sea igual a su monto.
+- `CONSENTIMIENTO` y las columnas de reglas de `REGLA_TUTOR` (alérgenos y categorías) siguen pendientes de Campus.
