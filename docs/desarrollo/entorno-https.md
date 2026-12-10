@@ -14,6 +14,7 @@ Una EC2 con Docker Engine y Compose v2: Caddy termina TLS, Next.js atiende solo
 health/webhook desde el proxy y PostgreSQL 18 persiste en volumen privado.
 No ofrece alta disponibilidad; perder la EC2/disco puede perder datos. Respaldo y
 restauración verificada (#23), operación final y posible RDS (#11) siguen pendientes.
+Inventario, costos, respaldo y pendientes de operación: [operación AWS](operacion-aws.md).
 No usar con familias reales mientras esos controles no estén resueltos.
 
 Antes de crear recursos, registrar en #30:
