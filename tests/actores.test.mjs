@@ -104,6 +104,7 @@ test('tope diario por alumno: opcional, único, entero seguro y no negativo', ()
   assert.equal(await codigo(registrar(randomUUID(), 100)), '23503');
   assert.equal(await codigo(registrar(alumno, -1)), '23514');
   assert.equal(await codigo(registrar(alumno, '9007199254740992')), '23514');
+  assert.equal(await codigo(registrar(alumno, '1.5')), '22P02');
   await registrar(alumno, null);
   assert.equal(await codigo(registrar(alumno, 1)), '23505');
   for (const tope of ['0', '9007199254740991']) {

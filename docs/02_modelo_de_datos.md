@@ -220,6 +220,14 @@ erDiagram
     }
 ```
 
+**`REGLA_TUTOR` por partes.** #79 crea la tabla solo con `estudiante_id` y `tope_diario_centavos`; Campus agrega `alergenos_prohibidos_cifrado`, `categorias_bloqueadas` y `updated_at` en su propia migración. Significado del tope:
+
+- Sin fila para el alumno, o `tope_diario_centavos IS NULL`: sin tope diario.
+- `0`: bloquea toda compra.
+- Un valor positivo: máximo de centavos que el alumno puede gastar en el día.
+
+`nutripey_app` tiene `SELECT` sobre la tabla completa y ningún permiso de escritura. Cuando llegue `alergenos_prohibidos_cifrado`, revisar ese `SELECT` de tabla completa, porque la app podría leer el dato sensible sin un permiso nuevo.
+
 ---
 
 ## 2. Contabilidad
