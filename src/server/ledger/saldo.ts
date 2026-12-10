@@ -2,7 +2,7 @@
 // la ruta nunca lo toma del cuerpo. El ledger vuelve a autorizar dentro de la misma transacción.
 import type pg from 'pg';
 import { enTransaccion, poolPorDefecto } from './db.ts';
-import { ErrorEntrada, ErrorInterno, ErrorNoAutorizado, centavosDeBd, type Centavos } from './index.ts';
+import { ErrorEntrada, ErrorNoAutorizado, centavosDeBd, type Centavos } from './index.ts';
 
 export type ActorLectura = { tipo: 'TUTOR'; tutorId: string } | { tipo: 'OPERADOR'; operadorId: string };
 
@@ -16,18 +16,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function uuid(valor: unknown, campo: string): string {
   if (typeof valor !== 'string' || !UUID.test(valor)) throw new ErrorEntrada(campo);
-  return valor;
+  return valor.toLowerCase(); // PostgreSQL devuelve uuid en minúsculas; la mayúscula no cambia el id
 }
 
 /**
  * Compras del alumno en el día de America/Mexico_City que no tienen reverso. Restar solo los
  * reversos de compras de hoy evita que anular una compra de ayer amplíe el tope de hoy.
- * Lo reutiliza `cobrar` (#10) con la cuenta ya bloqueada.
+ * El corte usa statement_timestamp(), no now(): now() es el inicio de la transacción, y si la
+ * espera por un bloqueo cruza la medianoche CDMX la sentencia vería compras del día nuevo con el
+ * corte del día anterior. Lo reutiliza `cobrar` (#10) con la cuenta ya bloqueada.
  */
 export const SQL_GASTADO_HOY = `
   SELECT coalesce(sum(t.monto_centavos), 0) FROM transaccion t
    WHERE t.estudiante_id = $1 AND t.cooperativa_id = $2 AND t.tipo = 'COMPRA'
-     AND t.created_at >= (date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')
+     AND t.created_at >= (date_trunc('day', statement_timestamp() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')
      AND NOT EXISTS (SELECT 1 FROM transaccion r WHERE r.tipo = 'REVERSO' AND r.transaccion_origen_id = t.id)`;
 
 // Vínculo vigente con el alumno, y alumno de la escuela de esa cooperativa. FOR SHARE: una
@@ -47,7 +49,7 @@ const SQL_OPERADOR = `
    WHERE o.id = $1 AND o.cooperativa_id = $3 AND o.activo
      FOR SHARE OF o`;
 
-type Fila = { cuenta_cooperativa_id: string | null; saldo_centavos: string | null; tope: string | null; gastado: string };
+type Fila = { cuenta_propia: boolean; saldo_centavos: string | null; tope: string | null; gastado: string };
 
 export function crearSaldo(db: pg.Pool) {
   async function saldo(input: { actor: ActorLectura; cooperativaId: string; estudianteId: string }): Promise<Saldo> {
@@ -65,18 +67,21 @@ export function crearSaldo(db: pg.Pool) {
       // Alumno inexistente, ajeno o sin permiso dan la misma respuesta: no revela qué ids existen.
       if ((await c.query(consulta, [actorId, estudianteId, cooperativaId])).rowCount !== 1) throw new ErrorNoAutorizado();
 
-      // Saldo, gastado y tope en una sola sentencia: la misma foto de la base.
+      // Saldo, gastado y tope en una sola sentencia: la misma foto de la base. Vuelve a exigir que
+      // el alumno sea de la escuela de la cooperativa: el bloqueo de arriba protege al actor, no al
+      // alumno, y un traslado confirmado entre ambas sentencias no debe filtrar el tope de otra escuela.
       const f = (await c.query<Fila>(
-        `SELECT ca.cooperativa_id AS cuenta_cooperativa_id, ca.saldo_centavos, rt.tope_diario_centavos AS tope,
-                (${SQL_GASTADO_HOY}) AS gastado
+        `SELECT (ca.cooperativa_id IS NULL OR ca.cooperativa_id = $2) AS cuenta_propia,
+                ca.saldo_centavos, rt.tope_diario_centavos AS tope, (${SQL_GASTADO_HOY}) AS gastado
            FROM estudiante e
+           JOIN cooperativa co ON co.id = $2 AND co.escuela_id = e.escuela_id
            LEFT JOIN cuenta_ledger ca ON ca.estudiante_id = e.id AND ca.tipo = 'ANTICIPO_ALUMNO'
            LEFT JOIN regla_tutor rt ON rt.estudiante_id = e.id
           WHERE e.id = $1`, [estudianteId, cooperativaId])).rows[0];
-      if (!f) throw new ErrorInterno('Alumno autorizado sin fila');
-      // La cuenta de anticipo, si ya existe, tiene que ser de esta cooperativa. Si aún no existe
-      // (nunca ha recargado) el saldo es cero: toda cuenta nace en cero.
-      if (f.cuenta_cooperativa_id !== null && f.cuenta_cooperativa_id !== cooperativaId) throw new ErrorNoAutorizado();
+      // Sin fila: el alumno dejó la escuela después de autorizar. La cuenta de anticipo, si ya
+      // existe, tiene que ser de esta cooperativa; si aún no existe (nunca ha recargado) el saldo
+      // es cero: toda cuenta nace en cero.
+      if (!f || !f.cuenta_propia) throw new ErrorNoAutorizado();
       return {
         saldoCentavos: f.saldo_centavos === null ? 0 : centavosDeBd(f.saldo_centavos),
         gastadoHoyCentavos: centavosDeBd(f.gastado),

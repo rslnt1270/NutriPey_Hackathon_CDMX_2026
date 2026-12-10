@@ -38,7 +38,7 @@ async function isolated(fn) {
     const vinculo = (await uno('INSERT INTO tutor_estudiante(tutor_id,estudiante_id) VALUES ($1,$2) RETURNING id', [tutor, alumno])).id;
     const operador = async (cooperativa, rol = 'CAJERO', activo = true) =>
       (await uno('INSERT INTO operador(cooperativa_id,nombre,rol,activo) VALUES ($1,$2,$3,$4) RETURNING id', [cooperativa, 'Op', rol, activo])).id;
-    await fn({ client, pool, uno, ledger: crearSaldo(pool), recargas: crearRecargas(pool), escuela, coop, hermana, ajena,
+    await fn({ client, pool, uno, ledger: crearSaldo(pool), recargas: crearRecargas(pool), escuela, otraEscuela, coop, hermana, ajena,
       alumno, alumnoAjeno, tutor, vinculo, operador, url, schema });
   } finally {
     await pool.end();
@@ -79,6 +79,21 @@ async function compra(s, monto, { creadaEn = null, reversoEn = undefined } = {})
 const sumaAsientos = async (s) => Number((await s.uno(`SELECT coalesce(sum(CASE WHEN a.tipo_asiento='CREDITO' THEN a.monto_centavos ELSE -a.monto_centavos END),0) AS n
   FROM asiento_contable a JOIN cuenta_ledger c ON c.id=a.cuenta_ledger_id WHERE c.estudiante_id=$1`, [s.alumno])).n);
 const rechazo = (promesa) => promesa.then(() => 'ok', (e) => e.constructor.name);
+
+// Pool que ejecuta `trasAutorizar` justo después de la sentencia de autorización (BEGIN es la 1.ª,
+// la autorización la 2.ª), con la transacción de saldo() abierta y sus bloqueos FOR SHARE tomados.
+function conPausa(pool, trasAutorizar) {
+  return {
+    connect: async () => {
+      const c = await pool.connect();
+      let n = 0;
+      return {
+        query: async (...args) => { const r = await c.query(...args); if (++n === 2) await trasAutorizar(); return r; },
+        release: (error) => c.release(error),
+      };
+    },
+  };
+}
 
 test('tutor vinculado, cajero y admin activos leen el mismo saldo, igual a la suma de asientos', () => isolated(async (s) => {
   const vacio = { saldoCentavos: 0, gastadoHoyCentavos: 0, topeDiarioCentavos: null };
@@ -144,6 +159,34 @@ test('403: tutor sin vínculo, revocado, de otra cooperativa; operador ajeno o i
   assert.equal(await rechazo(comoOperador(s, cajero)), 'ErrorNoAutorizado', 'cajero dado de baja entre consultas');
 }));
 
+test('alumno trasladado entre la autorización y la lectura: 403 sin su nuevo tope', () => isolated(async (s) => {
+  // Sin cuenta de anticipo el alumno puede cambiar de escuela; ahí recibe un tope nuevo.
+  const trasladar = async () => {
+    await s.client.query('UPDATE estudiante SET escuela_id=$2 WHERE id=$1', [s.alumno, s.otraEscuela]);
+    await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,777)', [s.alumno]);
+  };
+  const tutor = crearSaldo(conPausa(s.pool, trasladar));
+  assert.equal(await rechazo(tutor.saldo({ actor: { tipo: 'TUTOR', tutorId: s.tutor }, cooperativaId: s.coop, estudianteId: s.alumno })),
+    'ErrorNoAutorizado', 'tutor');
+
+  await s.client.query('DELETE FROM regla_tutor WHERE estudiante_id=$1', [s.alumno]);
+  await s.client.query('UPDATE estudiante SET escuela_id=$2 WHERE id=$1', [s.alumno, s.escuela]);
+  const cajero = await s.operador(s.coop);
+  const operador = crearSaldo(conPausa(s.pool, trasladar));
+  assert.equal(await rechazo(operador.saldo({ actor: { tipo: 'OPERADOR', operadorId: cajero }, cooperativaId: s.coop, estudianteId: s.alumno })),
+    'ErrorNoAutorizado', 'cajero');
+}));
+
+test('UUID válidos en mayúsculas autorizan igual que en minúsculas', () => isolated(async (s) => {
+  await acreditar(s, 100);
+  const M = (id) => id.toUpperCase();
+  const cajero = await s.operador(s.coop);
+  const esperado = { saldoCentavos: 100, gastadoHoyCentavos: 0, topeDiarioCentavos: null };
+  assert.deepEqual(await s.ledger.saldo({ actor: { tipo: 'TUTOR', tutorId: M(s.tutor) }, cooperativaId: M(s.coop), estudianteId: M(s.alumno) }), esperado);
+  assert.deepEqual(await s.ledger.saldo({ actor: { tipo: 'OPERADOR', operadorId: M(cajero) }, cooperativaId: M(s.coop), estudianteId: M(s.alumno) }), esperado);
+  assert.equal(await rechazo(comoTutor(s, { cooperativaId: M(s.hermana) })), 'ErrorNoAutorizado', 'mayúsculas no abren otra cooperativa');
+}));
+
 test('entrada inválida: 400 antes de tocar la base', () => isolated(async (s) => {
   for (const entrada of [null, { cooperativaId: s.coop, estudianteId: s.alumno }, { actor: { tipo: 'ADMIN', operadorId: s.tutor }, cooperativaId: s.coop, estudianteId: s.alumno },
     { actor: { tipo: 'TUTOR', tutorId: 'x' }, cooperativaId: s.coop, estudianteId: s.alumno },
@@ -181,11 +224,22 @@ test('concurrencia: una lectura que espera a una revocación en curso no devuelv
     await revoca.query('COMMIT');
     await assert.rejects(lectura, ErrorNoAutorizado);
 
-    // Y al revés: una revocación espera a que termine una lectura que ya tomó el vínculo.
+    // Y al revés: una lectura que ya tomó el vínculo con FOR SHARE hace esperar a la revocación.
     const v2 = (await s.uno('INSERT INTO tutor_estudiante(tutor_id,estudiante_id) VALUES ($1,$2) RETURNING id', [s.tutor, s.alumno])).id;
-    const lecturas = Array.from({ length: 10 }, () => comoTutor(s).then((r) => r.saldoCentavos, (e) => e.constructor.name));
-    await s.client.query('UPDATE tutor_estudiante SET revocado_en=now() WHERE id=$1', [v2]);
-    for (const r of await Promise.all(lecturas)) assert.ok(r === 100 || r === 'ErrorNoAutorizado', String(r));
+    let soltar;
+    const autorizada = new Promise((listo) => {
+      lectura = crearSaldo(conPausa(s.pool, () => { listo(); return new Promise((r) => { soltar = r; }); }))
+        .saldo({ actor: { tipo: 'TUTOR', tutorId: s.tutor }, cooperativaId: s.coop, estudianteId: s.alumno });
+    });
+    await autorizada; // la lectura ya pasó la autorización y retiene el bloqueo
+    const revocacion = revoca.query('UPDATE tutor_estudiante SET revocado_en=now() WHERE id=$1', [v2]);
+    let revocada = false;
+    revocacion.then(() => { revocada = true; }, () => { revocada = true; });
+    await esperar(300);
+    assert.equal(revocada, false, 'la revocación espera a la lectura en curso');
+    soltar();
+    assert.equal((await lectura).saldoCentavos, 100, 'la lectura autorizada termina con su saldo');
+    await revocacion;
     assert.equal(await rechazo(comoTutor(s)), 'ErrorNoAutorizado', 'después de revocar, nunca más saldo');
   } finally {
     await revoca.query('ROLLBACK').catch(() => {});
