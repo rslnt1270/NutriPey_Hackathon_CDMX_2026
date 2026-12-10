@@ -8,7 +8,9 @@ let porDefecto: pg.Pool | undefined;
 export function poolPorDefecto(): pg.Pool {
   if (!porDefecto) {
     if (!process.env.DATABASE_URL) throw new ErrorInterno('DATABASE_URL no configurada');
-    porDefecto = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10, idleTimeoutMillis: 30_000 });
+    // Una transacción abandonada por la app (proceso colgado) no retiene bloqueos más de 5 s.
+    porDefecto = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10, idleTimeoutMillis: 30_000,
+      idle_in_transaction_session_timeout: 5_000 });
   }
   return porDefecto;
 }
@@ -18,12 +20,12 @@ const MAX_INTENTOS = 3;
 
 /**
  * Fallo transitorio de infraestructura: conexión caída o rechazada por carga, servidor reiniciando,
- * timeout. Un error de SQL, permisos, configuración o código (42xxx, 28xxx, TypeError) es permanente:
+ * timeout (statement_timeout 57014, transaction_timeout 25P04). Un error de SQL, permisos, configuración o código (42xxx, 28xxx, TypeError) es permanente:
  * reintentarlo solo repetiría el 503, así que es ErrorInterno.
  */
 function esTransitorio(error: unknown): boolean {
   const code = codigoSql(error);
-  if (code) return code.startsWith('08') || ['53300', '57P01', '57P02', '57P03', '57014'].includes(code);
+  if (code) return code.startsWith('08') || ['53300', '57P01', '57P02', '57P03', '57014', '25P04'].includes(code);
   const msg = error instanceof Error ? error.message : '';
   return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|timeout|Connection terminated/i.test(msg);
 }
@@ -55,6 +57,10 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
     }
     let enCommit = false;
     let roto = false;
+    // transaction_timeout termina la sesión mientras el cliente está prestado: sin este listener el
+    // 'error' del socket sería una excepción no atrapada. La consulta en curso ya falla por su lado.
+    const alCaer = () => { roto = true; };
+    cliente.on('error', alCaer);
     try {
       await cliente.query('BEGIN');
       const resultado = await fn(cliente);
@@ -76,6 +82,7 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
       if (enCommit || esTransitorio(error)) throw new ErrorReintentable(undefined, { cause: error });
       throw new ErrorInterno('Error permanente del ledger', { cause: error });
     } finally {
+      cliente.off('error', alCaer);
       cliente.release(roto);
     }
   }

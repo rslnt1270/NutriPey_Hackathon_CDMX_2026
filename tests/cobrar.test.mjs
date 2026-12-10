@@ -214,3 +214,123 @@ test('cooperativa hermana de la escuela: el anticipo es de otra cooperativa y el
   assert.equal(await s.saldo(), 1000);
   await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op })), ErrorNoAutorizado);
 }));
+
+test('B1: el evaluador recibe una copia congelada; un precio o un tope cambiados no se cobran', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const p = await s.producto(500);
+  await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,100)', [s.alumno]);
+  const mentiroso = (cambio) => (datos, entrada) => ({ ...evaluadorFijo(datos, entrada), ...cambio });
+  const linea = { productoId: p, cantidad: 1, precioUnitarioCentavos: 1 };
+  await assert.rejects(s.ledger(mentiroso({ lineas: [linea] })).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  await assert.rejects(s.ledger(mentiroso({ topeDiarioCentavos: null })).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  const mutador = (datos, e) => { datos.productos[0].precioCentavos = 1; datos.regla.topeDiarioCentavos = null; return evaluadorFijo(datos, e); };
+  await assert.rejects(s.ledger(mutador).cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorInterno);
+  const secreto = () => { throw new Error('alergia: cacahuate'); };
+  const error = await s.ledger(secreto).cobrar(s.venta([{ productoId: p, cantidad: 1 }])).catch((x) => x);
+  assert.ok(error instanceof ErrorInterno && !JSON.stringify([error.message, error.cause]).includes('cacahuate'));
+  assert.equal(await s.contar('transaccion WHERE tipo = \'COMPRA\''), 0);
+  assert.equal(await s.saldo(), 1000);
+}));
+
+test('B2: anticipo retenido por otra sesión: 503 al vencer transaction_timeout, sin asientos, y el pool sigue sirviendo', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const p = await s.producto(100);
+  await s.client.query("BEGIN; SELECT 1 FROM cuenta_ledger WHERE tipo = 'ANTICIPO_ALUMNO' FOR UPDATE");
+  const inicio = Date.now();
+  await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorReintentable);
+  const tardo = Date.now() - inicio;
+  await s.client.query('COMMIT');
+  assert.ok(tardo >= 1400 && tardo < 2500, `tardó ${tardo} ms`);
+  assert.equal(await s.contar('transaccion WHERE tipo = \'COMPRA\''), 0);
+  assert.equal((await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }]))).ok, true);
+}));
+
+test('B2: una escritura lenta vence statement_timeout (200 ms): 503 con rollback y la sesión se reutiliza', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const p = await s.producto(100);
+  await s.client.query(`CREATE FUNCTION lenta() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
+    CREATE TRIGGER lenta BEFORE INSERT ON detalle_venta FOR EACH ROW EXECUTE FUNCTION lenta()`);
+  await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }])), ErrorReintentable);
+  assert.equal(await s.contar('transaccion'), 1, 'solo la recarga');
+  await s.client.query('DROP TRIGGER lenta ON detalle_venta');
+  assert.equal((await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }]))).ok, true);
+}));
+
+test('precio cambiado mientras el cobro espera el bloqueo: se cobra el precio leído en el paso 5', () => isolated(async (s) => {
+  await s.recargar(1000);
+  const p = await s.producto(100);
+  await s.client.query("BEGIN; SELECT 1 FROM cuenta_ledger WHERE tipo = 'ANTICIPO_ALUMNO' FOR UPDATE");
+  const pendiente = s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 2 }]));
+  await esperar(200);
+  await s.pool.query('UPDATE producto SET precio_centavos = 150 WHERE id = $1', [p]);
+  await s.client.query('COMMIT');
+  assert.equal((await pendiente).totalCentavos, 300);
+  assert.deepEqual(await s.uno('SELECT precio_unitario_centavos::int AS p FROM detalle_venta'), { p: 150 });
+}));
+
+test('A5: A rechaza, B confirma, A persiste su rechazo y C reintenta: un cobro y el mismo resultado', () => isolated(async (s) => {
+  const p = await s.producto(100);
+  const k = s.venta([{ productoId: p, cantidad: 1 }]);
+  let b;
+  const a = await crearCobrar({ db: s.pool, evaluador: evaluadorFijo, antesDeAuditar: async () => {
+    await s.recargar(500);
+    b = await s.ledger().cobrar(k);
+  } }).cobrar(k);
+  assert.equal(b.ok, true);
+  assert.deepEqual(a, b);
+  assert.deepEqual(await s.ledger().cobrar(k), b);
+  assert.equal(await s.contar("transaccion WHERE tipo = 'COMPRA'"), 1);
+  assert.deepEqual(await s.uno("SELECT motivo FROM auditoria_rechazo"), { motivo: 'SALDO_INSUFICIENTE' });
+  assert.deepEqual(await s.uno('SELECT estado, evaluaciones FROM intento_operacion'), { estado: 'CONFIRMADA', evaluaciones: 1 });
+}));
+
+test('respuesta perdida después del COMMIT, en éxito y en rechazo: la misma llave recupera sin otro efecto', () => isolated(async (s) => {
+  const p = await s.producto(100);
+  // Pool que ejecuta el n-ésimo COMMIT y luego simula la conexión caída.
+  const perdiendo = (n) => ({ connect: async () => {
+    const c = await s.pool.connect();
+    return new Proxy(c, { get: (t, k) => k !== 'query' ? (typeof t[k] === 'function' ? t[k].bind(t) : t[k])
+      : async (sql, ...args) => { const r = await t.query(sql, ...args); if (sql === 'COMMIT' && --n === 0) throw new Error('Connection terminated'); return r; } });
+  } });
+  const rechazo = s.venta([{ productoId: p, cantidad: 1 }]);
+  await assert.rejects(crearCobrar({ db: perdiendo(2), evaluador: evaluadorFijo }).cobrar(rechazo), ErrorReintentable);
+  assert.equal((await s.ledger().cobrar(rechazo)).motivo, 'SALDO_INSUFICIENTE');
+  assert.equal(await s.contar('auditoria_rechazo'), 1);
+  await s.recargar(500);
+  const exito = s.venta([{ productoId: p, cantidad: 1 }]);
+  await assert.rejects(crearCobrar({ db: perdiendo(2), evaluador: evaluadorFijo }).cobrar(exito), ErrorReintentable);
+  const r = await s.ledger().cobrar(exito);
+  assert.equal(r.ok, true);
+  assert.equal(await s.contar("transaccion WHERE tipo = 'COMPRA'"), 1);
+  assert.equal(await s.saldo(), 400);
+}));
+
+test('dos cooperativas con la misma llave no colisionan', () => isolated(async (s) => {
+  await s.recargar(500);
+  const p = await s.producto(100);
+  const hermana = (await s.uno("INSERT INTO cooperativa(escuela_id,nombre,tipo_titular) VALUES ($1,'B','PERSON') RETURNING id", [s.escuela])).id;
+  const op = (await s.uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'Caja B','CAJERO') RETURNING id", [hermana])).id;
+  const k = s.venta([{ productoId: p, cantidad: 1 }]);
+  assert.equal((await s.ledger().cobrar(k)).ok, true);
+  assert.equal((await s.ledger().cobrar({ ...k, operadorId: op, cooperativaId: hermana, items: [{ productoId: p, cantidad: 2 }] })).motivo, 'CREDENCIAL_INVALIDA');
+  assert.equal(await s.contar('intento_operacion'), 2);
+}));
+
+test('arquitectura (reglas.md §4): la frontera de reglas no importa pg, el pool ni valores del ledger', async () => {
+  const { readFile: leer, readdir: listar } = await import('node:fs/promises');
+  const raiz = new URL('../', import.meta.url);
+  const archivos = ['src/server/ledger/reglas.ts'];
+  for (const dir of ['src/server/reglas/', 'src/server/catalogo/', 'app/(pos)/']) {
+    const lista = await listar(new URL(dir, raiz), { recursive: true }).catch(() => []);
+    archivos.push(...lista.filter((f) => /\.(ts|tsx|mjs|js)$/.test(f)).map((f) => dir + f));
+  }
+  for (const archivo of archivos) {
+    const codigo = await leer(new URL(archivo, raiz), 'utf8');
+    for (const [, tipo, origen] of codigo.matchAll(/import\s+(type\s+)?[^'"]*?from\s+['"]([^'"]+)['"]/g)) {
+      assert.ok(!/^pg($|\/)|server\/db|\/db\.ts$/.test(origen), `${archivo} importa ${origen}`);
+      if (/ledger\//.test(origen) || (archivo.startsWith('src/server/ledger/') && origen.startsWith('./'))) {
+        assert.ok(tipo, `${archivo} importa valores de ${origen}`);
+      }
+    }
+  }
+});

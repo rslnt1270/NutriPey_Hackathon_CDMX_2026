@@ -97,15 +97,35 @@ function verificar(r: ResultadoReglas, items: Entrada['items'], datos: DatosRegl
     || r.alergenosParaConteo.some((a) => typeof a !== 'string' || !/^[a-z_]{1,40}$/.test(a))) roto('bloqueo');
 }
 
+/**
+ * Copia profunda congelada para el evaluador: aunque intente cambiar precios o el tope, la
+ * verificación compara contra los datos leídos de la BD, que nunca ve (B1 de la auditoría).
+ */
+function congelada<T>(valor: T): T {
+  const copia = structuredClone(valor);
+  const congelar = (v: unknown): void => {
+    if (v && typeof v === 'object' && !ArrayBuffer.isView(v)) Object.values(Object.freeze(v)).forEach(congelar);
+  };
+  congelar(copia);
+  return copia;
+}
+
+// reglas.md §4. Toda la transacción: 1500 ms, incluida la espera por bloqueos (el servidor termina
+// la sesión al vencer). Por sentencia: 200 ms en la lectura única y en cada escritura.
+const LIMITE_TRANSACCION = "SET LOCAL transaction_timeout = '1500ms'";
+const LIMITE_SENTENCIA = "SET LOCAL statement_timeout = '200ms'";
+
 function iniciales(nombre: string): string {
   return nombre.trim().split(/\s+/).slice(0, 3).map((p) => p[0].toUpperCase()).join('');
 }
 
-export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: EvaluadorReglas }) {
+/** `antesDeAuditar` solo existe para pruebas: intercala otra solicitud entre el rechazo y su auditoría (A5). */
+export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; evaluador: EvaluadorReglas; antesDeAuditar?: () => Promise<void> }) {
   if (typeof evaluador !== 'function') throw new ErrorInterno('cobrar requiere un evaluador de reglas');
 
   /** Pasos 1 a 10 de reglas.md §3 en una sola transacción. Un rechazo lanza RechazoCobro: ROLLBACK. */
   async function operar(c: pg.PoolClient, e: Entrada, intentoId: string): Promise<ResultadoCobro> {
+    await c.query(LIMITE_TRANSACCION);
     const op = (await c.query<{ escuela_id: string; instante: Date }>(SQL_OPERADOR, [e.operadorId, e.cooperativaId])).rows[0];
     if (!op) throw new ErrorNoAutorizado();
     const intento = (await c.query('SELECT estado, resultado FROM intento_operacion WHERE id = $1 FOR UPDATE', [intentoId])).rows[0];
@@ -140,6 +160,8 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
       return rechazo({ ok: false, motivo: 'CREDENCIAL_INVALIDA' });
     }
     const saldo = anticipo ? centavosDeBd(anticipo.saldo_centavos) : 0;
+    // Con los bloqueos tomados, cada sentencia restante (lectura única y escrituras) tiene 200 ms.
+    await c.query(LIMITE_SENTENCIA);
 
     // 5. Lectura única: catálogo, regla y gasto del día en la misma foto. El gasto usa now(), el
     // mismo instante que fechará la compra en transaccion.created_at (#86).
@@ -161,9 +183,10 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
     // 6. Evaluador de Campus, puro y síncrono. Si lanza o devuelve algo corrupto: rollback y ErrorInterno.
     let r: ResultadoReglas;
     try {
-      r = evaluador(datos, { items: e.items.map((i) => ({ ...i })) });
+      r = evaluador(congelada(datos), congelada({ items: e.items }));
     } catch (causa) {
-      throw new ErrorInterno('El evaluador de reglas falló', { cause: causa });
+      // Sin el mensaje original: podría traer alérgenos (reglas.md §4). Solo el tipo de error.
+      throw new ErrorInterno('El evaluador de reglas falló', { cause: { name: (causa as Error | null)?.name ?? typeof causa } });
     }
     verificar(r, e.items, datos);
     if (!r.ok) {
@@ -208,6 +231,7 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
 
   /** ledger.md §1 paso 4 y §4: otra transacción; CONFIRMADA es absorbente. */
   async function registrarRechazo(c: pg.PoolClient, e: Entrada, intentoId: string, r: Rechazo): Promise<ResultadoCobro> {
+    await c.query(LIMITE_TRANSACCION);
     const intento = (await c.query('SELECT estado, resultado FROM intento_operacion WHERE id = $1 FOR UPDATE', [intentoId])).rows[0];
     const nuevo = await c.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos,ocurrido_en)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (intento_id, motivo) DO NOTHING RETURNING id`,
@@ -229,6 +253,7 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
     const e = validar(input);
     // 1. Alta de la intención en su propia transacción corta: sobrevive a cualquier rollback posterior.
     const intentoId = await enTransaccion(db, async (c) => {
+      await c.query(LIMITE_TRANSACCION);
       if ((await c.query(SQL_OPERADOR, [e.operadorId, e.cooperativaId])).rowCount !== 1) throw new ErrorNoAutorizado();
       await c.query(`INSERT INTO intento_operacion(cooperativa_id,operacion,llave,hash_entrada) VALUES ($1,'COBRAR',$2,$3)
         ON CONFLICT DO NOTHING`, [e.cooperativaId, e.llave, e.hashEntrada]);
@@ -245,6 +270,7 @@ export function crearCobrar({ db, evaluador }: { db: pg.Pool; evaluador: Evaluad
       r = error.rechazo;
     }
     try {
+      await antesDeAuditar?.();
       return await enTransaccion(db, (c) => registrarRechazo(c, e, intentoId, r));
     } catch (causa) {
       // La auditoría alimenta RF-18 y el historial: sin ella el rechazo no se confirma (ledger.md §4.5).
