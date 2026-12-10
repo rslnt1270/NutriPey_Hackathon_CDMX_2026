@@ -286,6 +286,18 @@ test('pago sin transactionId sigue en la bandeja y se marca cuando su recarga se
   assert.equal(await saldo(s), 100);
 }));
 
+test('recarga_ya_acreditada es NULL cuando no se puede determinar la recarga', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const casos = [{ transactionId: null, codiQrId: null }, { transactionId: null, codiQrId: 'qr-desconocido' }, { transactionId: null, codiQrId: 7 }];
+  for (const campos of casos) {
+    const id = 'msg_' + randomUUID();
+    assert.equal((await enviar(s, pago(r, campos), { id })).body.resultado, 'INCIDENCIA');
+    assert.equal((await uno(s.client, 'SELECT recarga_ya_acreditada AS v FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id])).v, null);
+  }
+  await conciliar(s, r, 'tx-' + randomUUID());
+  assert.equal(await contar(s, 'incidencia_pago_pendiente WHERE recarga_ya_acreditada IS NULL'), 3, 'acreditar no los convierte en true');
+}));
+
 test('un evento malformado no bloquea la incidencia del ledger con la causa real, en ningún orden', () => isolated(async (s) => {
   // Primero el evento malformado y luego el conciliador con un monto distinto.
   const r = await recarga(s);

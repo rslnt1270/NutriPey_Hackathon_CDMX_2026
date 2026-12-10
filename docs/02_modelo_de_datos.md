@@ -340,6 +340,16 @@ La columna `recarga_ya_acreditada` indica si la recarga de la incidencia ya tien
 acreditación. Para un evento sin `transactionId`, la recarga sale del `codiQrId` del
 payload. Esa fila sigue visible porque puede ser un pago distinto, pero el operador no
 debe acreditar esa recarga otra vez: debe comparar con pey y, si es otro pago, reembolsarlo.
+La columna tiene tres valores: `true` (la recarga ya tiene acreditación, lo que no
+significa que este pago esté resuelto), `false` (la recarga existe y no tiene
+acreditación) y `NULL` (no se puede determinar la recarga: evento de pago PN, sin
+`codiQrId` o con un QR desconocido). `NULL` nunca se interpreta como "no acreditada":
+se verifica en pey antes de acreditar o reembolsar a mano.
+
+**Despliegue de #75:** la migración y el código de `recargas.ts` son incompatibles con
+sus versiones anteriores en ambas direcciones (42P10 y 42703). Se aplican en el mismo
+paso, con el webhook detenido o aceptando que pey reintente; después se revisan los
+`webhook_evento` en `PENDIENTE` y se vuelve a ejecutar `infrastructure/postgres/roles.sql`.
 
 Cuando se acredita un pago previamente sin recarga o con un evento malformado,
 la confirmación retira esa incidencia de la vista. La tabla `incidencia_pago`

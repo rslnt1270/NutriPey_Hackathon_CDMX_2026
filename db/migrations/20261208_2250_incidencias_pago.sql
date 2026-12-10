@@ -58,15 +58,16 @@ ORDER BY recibido_en, webhook_id;
 -- La fila de un evento malformado también sale si el ledger registró el mismo pago:
 -- esa fila trae la causa real. La tabla conserva ambas, inmutables.
 -- Sin transactionId no se puede saber si es el mismo pago: la fila sigue visible y
--- recarga_ya_acreditada avisa si la recarga de su codiQrId ya se acreditó.
+-- recarga_ya_acreditada avisa si la recarga de su codiQrId ya se acreditó (NULL si no se sabe).
 CREATE VIEW incidencia_pago_pendiente WITH (security_invoker = true) AS
-SELECT i.*, EXISTS (
-    SELECT FROM acreditacion_recarga a
-    WHERE a.recarga_id = coalesce(i.recarga_id, (
-        SELECT r.id FROM webhook_evento w JOIN recarga r ON r.pey_codi_qr_id = w.payload->>'codiQrId'
-        WHERE w.webhook_id = i.webhook_id AND w.tipo = 'codi.qr.payment_received'))
-) AS recarga_ya_acreditada
+SELECT i.*, CASE WHEN x.recarga_id IS NULL THEN NULL
+    ELSE EXISTS (SELECT FROM acreditacion_recarga a WHERE a.recarga_id = x.recarga_id)
+END AS recarga_ya_acreditada
 FROM incidencia_pago i
+-- NULL = no se puede saber (evento PN, sin codiQrId o QR desconocido): nunca se lee como "no acreditada".
+LEFT JOIN LATERAL (SELECT coalesce(i.recarga_id, (
+    SELECT r.id FROM webhook_evento w JOIN recarga r ON r.pey_codi_qr_id = w.payload->>'codiQrId'
+    WHERE w.webhook_id = i.webhook_id AND w.tipo = 'codi.qr.payment_received')) AS recarga_id) x ON true
 WHERE NOT (
     (i.motivo = 'RECARGA_NO_ENCONTRADA' OR i.webhook_id IS NOT NULL)
     AND EXISTS (SELECT FROM acreditacion_recarga a WHERE a.pey_transaction_id = i.pey_transaction_id)
