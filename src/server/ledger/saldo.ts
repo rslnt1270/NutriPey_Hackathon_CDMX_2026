@@ -22,15 +22,19 @@ function uuid(valor: unknown, campo: string): string {
 /**
  * Compras del alumno en el día de America/Mexico_City que no tienen reverso. Restar solo los
  * reversos de compras de hoy evita que anular una compra de ayer amplíe el tope de hoy.
- * El corte usa statement_timestamp(), no now(): now() es el inicio de la transacción, y si la
- * espera por un bloqueo cruza la medianoche CDMX la sentencia vería compras del día nuevo con el
- * corte del día anterior. Lo reutiliza `cobrar` (#10) con la cuenta ya bloqueada.
+ * `reloj` fija qué instante define "hoy" (#86):
+ * - `saldo` usa statement_timestamp(): now() es el inicio de la transacción, y si la espera por un
+ *   bloqueo cruza la medianoche CDMX la lectura vería compras del día nuevo con el corte del anterior.
+ * - `cobrar` usa now(), el mismo instante que pone `transaccion.created_at` a la compra: valida y
+ *   fecha con un solo reloj, así que nunca valida contra un día y registra la compra en otro.
  */
-export const SQL_GASTADO_HOY = `
+export const sqlGastadoHoy = (reloj: 'statement_timestamp()' | 'now()') => `
   SELECT coalesce(sum(t.monto_centavos), 0) FROM transaccion t
    WHERE t.estudiante_id = $1 AND t.cooperativa_id = $2 AND t.tipo = 'COMPRA'
-     AND t.created_at >= (date_trunc('day', statement_timestamp() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')
+     AND t.created_at >= (date_trunc('day', ${reloj} AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')
      AND NOT EXISTS (SELECT 1 FROM transaccion r WHERE r.tipo = 'REVERSO' AND r.transaccion_origen_id = t.id)`;
+
+export const SQL_GASTADO_HOY = sqlGastadoHoy('statement_timestamp()');
 
 // Vínculo vigente con el alumno, y alumno de la escuela de esa cooperativa. FOR SHARE: una
 // revocación concurrente espera a que termine esta lectura, o esta lectura ve la revocación.
