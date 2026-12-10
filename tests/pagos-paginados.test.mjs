@@ -104,6 +104,12 @@ test('respuesta mal formada es RESPUESTA_INVALIDA; amount no convertible da mont
   assert.deepEqual(pagos.map((p) => p.montoCentavos), [null, null, null, 10]);
 });
 
+test('amount en cero da montoCentavos null', async () => {
+  const { cliente } = peyFalso([pagina([pago('04A', 0), pago('04B', 0.01)])]);
+  const pagos = await recolectar(recorrerPagosDeCuenta(cliente, 'ba-1'));
+  assert.deepEqual(pagos.map((p) => p.montoCentavos), [null, 1]);
+});
+
 test('amount con más precisión de la que conserva JSON.parse da montoCentavos null', async () => {
   // JSON.parse convierte estos literales en 1, 10.5 o 0.01; el literal tiene más de 2 decimales.
   const literales = ['1.0000000000000001', '10.500000000000001', '0.010000000000000001', '1.000', '1e0', '100E-2'];

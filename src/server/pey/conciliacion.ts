@@ -27,7 +27,7 @@ export class ErrorPaginacion extends Error {
  * Un pago tal como lo devolvió pey, más su monto en centavos enteros. `montoCentavos` es null si
  * `amount` no se puede convertir sin redondeo (más de 2 decimales en el literal JSON, aunque
  * JSON.parse lo redondee; negativo; no numérico): ese pago
- * se tiene que revisar, no acreditar.
+ * se tiene que revisar, no acreditar. Un monto de $0 también da null.
  */
 export type PagoPey = { transaccion: TransaccionPey; montoCentavos: number | null };
 
@@ -39,7 +39,9 @@ const PENDING_O_PAID: Estados = ['PENDING', 'PAID'];
 function montoEnCentavos(t: TransaccionPey): number | null {
   try {
     // Con el literal de la respuesta: `1.0000000000000001` ya parseado vale 1 y daría 100 centavos.
-    return pesosACentavos(t.amount, literalDeAmount(t));
+    const centavos = pesosACentavos(t.amount, literalDeAmount(t));
+    // Un pago de $0 no es un pago válido: se revisa, no se acredita.
+    return centavos > 0 ? centavos : null;
   } catch (e) {
     if (e instanceof ErrorEntrada) return null;
     throw e;
