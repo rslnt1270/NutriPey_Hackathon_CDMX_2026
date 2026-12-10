@@ -128,6 +128,39 @@ class Roles(unittest.TestCase):
                 p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
                 self.assertIn('42501', p.stderr)
 
+    def test_reembolso_29_con_rol_app(self):
+        if self.sql("SELECT to_regclass('public.reembolso') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migración de #29')
+        e, c, a, o, b, n, t = (f'00000000-0000-0000-0000-0000000029{n}' for n in range(11, 18))
+        self.sql(f"""
+          INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{e}','SIMULADA29','Simulada');
+          INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ('{c}','{e}','Simulada','PERSON');
+          INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ('{a}','{e}','SIMULADA29','Simulado');""")
+        # Recarga y reembolso completos como app: asientos y auditoría validados al COMMIT.
+        mover = lambda tid, tipo, deb, cre: f"""
+          INSERT INTO transaccion(id,escuela_id,cooperativa_id,estudiante_id,tipo,idempotency_key,monto_centavos)
+            VALUES ('{tid}','{e}','{c}','{a}','{tipo}','{tid}',5);
+          INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
+            VALUES ('{tid}','{c}','{deb}','DEBITO',5), ('{tid}','{c}','{cre}','CREDITO',5);"""
+        self.sql(f"""
+          INSERT INTO operador(id,cooperativa_id,nombre,rol) VALUES ('{o}','{c}','Admin simulado','ADMIN');
+          INSERT INTO cuenta_ledger(id,escuela_id,cooperativa_id,estudiante_id,tipo) VALUES
+            ('{b}','{e}','{c}',NULL,'BANCO'), ('{n}','{e}','{c}','{a}','ANTICIPO_ALUMNO');
+          BEGIN; {mover(str(uuid4()), 'RECARGA_CODI', b, n)} COMMIT;
+          BEGIN;
+          SELECT id FROM operador WHERE id='{o}' FOR SHARE;
+          SELECT id FROM cuenta_ledger WHERE id IN ('{b}','{n}') ORDER BY id FOR UPDATE;
+          {mover(t, 'REEMBOLSO', n, b)}
+          INSERT INTO reembolso(transaccion_id,cooperativa_id,operador_id,referencia_transferencia,motivo)
+            VALUES ('{t}','{c}','{o}','RASTREO29','CORRECCION');
+          COMMIT;""", 'nutripey_app')
+        self.assertEqual(self.sql(f"SELECT saldo_centavos FROM cuenta_ledger WHERE id='{n}'").stdout.strip(), '0')
+        for attack in ["INSERT INTO reembolso(registrado_en) VALUES (now())", "UPDATE reembolso SET motivo='CORRECCION'",
+                       'DELETE FROM reembolso', 'TRUNCATE reembolso CASCADE']:
+            with self.subTest(sql=attack):
+                p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
+                self.assertIn('42501', p.stderr)
+
     def test_movimiento_con_rol_app(self):
         if not self.ledger:
             self.skipTest('requiere migración #57 para movimientos')

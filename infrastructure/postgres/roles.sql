@@ -93,7 +93,9 @@ BEGIN
         ('tutor', 'SELECT, INSERT (id, nombre_completo, telefono, umbral_saldo_bajo_centavos),
             UPDATE (nombre_completo, telefono, umbral_saldo_bajo_centavos)'),
         ('tutor_estudiante', 'SELECT, INSERT (id, tutor_id, estudiante_id, puede_configurar_reglas),
-            UPDATE (puede_configurar_reglas, revocado_en)')
+            UPDATE (puede_configurar_reglas, revocado_en)'),
+        -- #29: auditoría del reembolso; registrado_en lo fija la BD. Sin UPDATE ni DELETE.
+        ('reembolso', 'SELECT, INSERT (transaccion_id, cooperativa_id, operador_id, referencia_transferencia, motivo)')
     ) AS t(tabla, permisos) WHERE to_regclass('public.' || tabla) IS NOT NULL LOOP
         EXECUTE format('GRANT %s ON public.%I TO nutripey_app', g.permisos, g.tabla);
     END LOOP;
