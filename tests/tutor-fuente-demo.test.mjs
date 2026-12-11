@@ -5,7 +5,7 @@ import { ErrorEntrada, ErrorNoAutorizado } from '../src/server/ledger/index.ts';
 import {
   INACTIVIDAD_DEMO_MS, MAX_RECARGAS_DEMO, MAX_VISITANTES_DEMO, VIGENCIA_QR_DEMO_MS, crearFuenteDemo, crearRegistroDemo, fuenteTutor,
 } from '../app/(tutor)/_datos/fuente.ts';
-import { aplicarConsulta, mxn, sigueAbierta } from '../app/(tutor)/tutor/estado.ts';
+import { CONSULTA_TRAS_VENCER_MS, aplicarConsulta, mxn, sigueAbierta } from '../app/(tutor)/tutor/estado.ts';
 
 // #14: fuente simulada y reglas del panel del tutor. No toca PostgreSQL ni pey.
 const reloj = () => { let t = Date.parse('2026-12-09T15:00:00Z'); return { ahora: () => t, avanzar: (ms) => { t += ms; } }; };
@@ -69,7 +69,11 @@ test('montos inválidos y alumno ajeno se rechazan como en el contrato', async (
   await assert.rejects(f.saldo(ajeno), ErrorNoAutorizado);
   await assert.rejects(f.crearRecargaQr({ ...ajeno, montoCentavos: 100 }), ErrorNoAutorizado);
   await assert.rejects(f.saldo({ ...a, cooperativaId: '00000000-0000-4000-8000-0000000000c2' }), ErrorNoAutorizado);
-  await assert.rejects(f.consultarRecarga({ recargaId: 'no-existe' }), ErrorNoAutorizado);
+  await assert.rejects(f.consultarRecarga({ recargaId: randomUUID() }), ErrorNoAutorizado, 'UUID válido inexistente');
+  for (const recargaId of ['no-existe', '', 7, null]) {
+    await assert.rejects(f.consultarRecarga({ recargaId }), (e) => e instanceof ErrorEntrada && e.campo === 'recargaId');
+    await assert.rejects(f.simularPago({ recargaId }), (e) => e instanceof ErrorEntrada && e.campo === 'recargaId');
+  }
 });
 
 test('visitantes aislados: nadie consulta ni paga la recarga existente de otro', async () => {
@@ -114,7 +118,10 @@ test('panel: respuestas de otra recarga o atrasadas no cambian lo mostrado', () 
   const revision = { ...base, estado: 'REVISION' };
   assert.equal(aplicarConsulta({ ...base, estado: 'EXPIRADA' }, revision), revision, 'pago tardío pasa a revisión');
   assert.equal(aplicarConsulta(revision, pagada), pagada);
-  assert.deepEqual(['PENDIENTE', 'REVISION', 'EXPIRADA', 'PAGADA'].map(sigueAbierta), [true, true, false, false]);
+  assert.equal(aplicarConsulta({ ...base, estado: 'EXPIRADA' }, pagada), pagada, 'pago a tiempo acreditado tras vencer');
+  assert.deepEqual(['PENDIENTE', 'REVISION', 'EXPIRADA', 'PAGADA'].map((e) => sigueAbierta(e)), [true, true, true, false]);
+  assert.equal(sigueAbierta('EXPIRADA', CONSULTA_TRAS_VENCER_MS - 1), true, 'EXPIRADA se sigue consultando un rato');
+  assert.equal(sigueAbierta('EXPIRADA', CONSULTA_TRAS_VENCER_MS), false, 'y luego se deja de consultar');
 });
 
 test('panel: montos en pesos sin punto flotante', () => {

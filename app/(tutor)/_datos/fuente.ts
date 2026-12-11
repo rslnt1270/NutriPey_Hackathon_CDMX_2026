@@ -34,6 +34,7 @@ export const INACTIVIDAD_DEMO_MS = 2 * 60 * 60_000;
 type RecargaDemo = { id: string; alumno: AlumnoRef; montoCentavos: Centavos; expiraEn: number; pagadaEn: number | null };
 type EstadoDemo = { saldos: Map<string, SaldoAlumno>; recargas: Map<string, RecargaDemo> };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COOPERATIVA_DEMO = '00000000-0000-4000-8000-0000000000c1';
 const ALUMNOS_DEMO: AlumnoTutor[] = [
   { estudianteId: '00000000-0000-4000-8000-0000000000a1', cooperativaId: COOPERATIVA_DEMO, iniciales: 'A.R.', gradoGrupo: '3° B' },
@@ -65,7 +66,9 @@ export function crearFuenteDemo(ahora: () => number = Date.now): FuenteTutor {
       pagadaEn: r.pagadaEn === null ? null : new Date(r.pagadaEn).toISOString() };
   }
 
-  function recarga(recargaId: string): RecargaDemo {
+  function recarga(recargaId: unknown): RecargaDemo {
+    // Como consultarRecarga de Pagos: formato inválido es ENTRADA_INVALIDA; inexistente o ajena, NO_AUTORIZADO.
+    if (typeof recargaId !== 'string' || !UUID.test(recargaId)) throw new ErrorEntrada('recargaId');
     const r = st.recargas.get(recargaId);
     if (!r) throw new ErrorNoAutorizado(); // inexistente o ajena dan lo mismo, como en consultarRecarga
     return r;

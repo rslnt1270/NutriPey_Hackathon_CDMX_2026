@@ -13,8 +13,14 @@ export function aplicarConsulta(actual: ConsultaRecarga | null, nueva: ConsultaR
   return AVANCE[nueva.estado] >= AVANCE[actual.estado] ? nueva : actual;
 }
 
-/** Estados que todavía pueden cambiar sin acción del tutor. */
-export const sigueAbierta = (estado: EstadoRecarga) => estado === 'PENDIENTE' || estado === 'REVISION';
+/** Tras vencer, se sigue consultando un rato: un pago hecho a tiempo puede acreditarse después (EXPIRADA → PAGADA). */
+export const CONSULTA_TRAS_VENCER_MS = 15 * 60_000;
+
+/** Estados que todavía pueden cambiar sin acción del tutor. EXPIRADA, solo dentro de la ventana. */
+export function sigueAbierta(estado: EstadoRecarga, msDesdeVencimiento = 0): boolean {
+  if (estado === 'EXPIRADA') return msDesdeVencimiento < CONSULTA_TRAS_VENCER_MS;
+  return estado === 'PENDIENTE' || estado === 'REVISION';
+}
 
 /** Centavos enteros a "$1,234.50" sin aritmética de punto flotante. */
 export function mxn(centavos: number): string {
