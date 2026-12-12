@@ -64,3 +64,11 @@ Con el árbol 96154ad, el evaluador de #85 y una base PostgreSQL por loopback, s
 El cronometraje cubre la operación local del ledger. Para evaluar el objetivo de 800 ms en caja se necesita medir la interacción del dispositivo con una sesión y la ruta POS del entorno de integración.
 
 El Dockerfile produjo la imagen local `nutripey-ensayo:96154ad`. Se arrancaron por separado esa imagen y la versión previa `nutripey-app:d7b64bb`. Ambas respondieron 200 en /api/health y pasaron el healthcheck del contenedor. La prueba de recuperación del #122 verificó datos y permisos en una base restaurada. Sigue pendiente el ensayo conjunto de aplicación y datos en AWS.
+
+## Revalidación con anulación y cursor
+
+El ensayo posterior f0fbe4b incorpora las correcciones de saldo (#77), la ventana del webhook (#121), el ensayo de restauración (#122), la anulación (#117 y #129) y la continuación durable del conciliador (#126). La interfaz pública conserva las exportaciones de reembolso y anulación. Pasaron lint, tipos, compilación y **182 de 182 pruebas**, sin omisiones, con PostgreSQL desechable.
+
+En una sola base se ejecutó además la secuencia QR → webhook → saldo del tutor → compra → reverso, con un proveedor QR simulado y el evaluador de reglas de Campus. Una entrega sin firma devolvió 401 sin registrar eventos. Tres entregas válidas del mismo evento acreditaron un centavo. Repetir compra y reverso conservó sus resultados originales. El saldo pasó por 0, 1, 0 y 1 centavos; quedaron tres transacciones y seis asientos, con partida doble y saldo reconstruible.
+
+La restauración sobre el esquema integrado recuperó un dump sintético de 150.536 bytes en 0,099 s de pg_restore. El ensayo de imagen y las cifras de carga de la sección anterior corresponden al árbol anterior 96154ad. Las pruebas de este corte ejercen la interfaz del servidor; para habilitar caja siguen pendientes la autenticación, la integración del POS, la revisión cruzada y la aprobación humana. #127 documenta las decisiones de identidad pendientes.
