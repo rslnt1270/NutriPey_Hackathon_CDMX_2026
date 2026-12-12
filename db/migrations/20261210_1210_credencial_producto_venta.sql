@@ -7,15 +7,7 @@ BEGIN;
 -- Igual que #44: search_path del esquema destino con pg_temp al final (ver 20261125_2340).
 SELECT set_config('search_path', format('%I, pg_catalog, pg_temp', current_schema()), true);
 
--- Qué es el token (docs/02 §9). El UID del chip es un identificador, no autenticación: se lee sin
--- secreto y un tag "mágico" lo copia, así que nunca se usa como token. En cada pulsera se escribe por
--- NDEF un token aleatorio de 128 bits o más (CSPRNG, base64url) y aquí solo se guarda su hash de 32
--- bytes. Un NTAG21x es un token al portador: quien copie el NDEF cobra con él, y el bloqueo de
--- escritura por PWD/AUTH0 impide reescribir la pulsera, no leerla ni clonarla. Mitigaciones: foto en
--- el POS, tope diario, PIN para montos altos y suspensión inmediata. La autenticación real es NTAG 424
--- DNA (SUN/SDM), que llega con su verificador.
--- Hoy token_hash = sha256(token) (contrato del ledger). Si se adopta HMAC-SHA256 con pepper, también
--- son 32 bytes y el esquema no cambia.
+-- Credencial estática con token aleatorio NDEF. El UID solo se usa para inventario (docs/02 §9).
 CREATE TABLE credencial (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     estudiante_id uuid REFERENCES estudiante(id),
@@ -121,28 +113,51 @@ CREATE INDEX detalle_venta_producto_idx ON detalle_venta(producto_id);
 CREATE TRIGGER detalle_venta_inmutable BEFORE UPDATE OR DELETE OR TRUNCATE ON detalle_venta
     FOR EACH STATEMENT EXECUTE FUNCTION rechazar_modificacion();
 
--- Al confirmar: el detalle solo cuelga de una COMPRA y sus partidas suman exactamente su monto.
--- La fila de la transacción se bloquea FOR NO KEY UPDATE para serializar dos confirmaciones que
--- agreguen detalle a la misma COMPRA: la segunda espera y, en READ COMMITTED, la suma siguiente ya ve
--- las partidas de la primera (en REPEATABLE READ falla con 40001). FOR SHARE no basta porque dos
--- lectores lo comparten; FOR NO KEY UPDATE no choca con el FOR KEY SHARE de las FKs, así que no crea
--- interbloqueos. Bloquear exige UPDATE en transaccion, que la app no tiene: SECURITY DEFINER con
--- search_path fijo.
-CREATE FUNCTION verificar_detalle_venta() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path FROM CURRENT AS $$
+-- Las compras anteriores a esta migración conservan NULL y su historial queda cerrado.
+ALTER TABLE transaccion ADD COLUMN venta_xid xid8;
+CREATE FUNCTION marcar_venta() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+BEGIN
+    NEW.venta_xid := pg_current_xact_id();
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER marcar_venta BEFORE INSERT ON transaccion
+    FOR EACH ROW WHEN (NEW.tipo = 'COMPRA') EXECUTE FUNCTION marcar_venta();
+
+CREATE FUNCTION comprobar_origen_detalle() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM transaccion WHERE id = NEW.transaccion_id AND tipo = 'COMPRA'
+                   AND venta_xid = pg_current_xact_id()) THEN
+        RAISE EXCEPTION 'El detalle debe registrarse al crear la compra' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER comprobar_origen_detalle BEFORE INSERT ON detalle_venta
+    FOR EACH ROW EXECUTE FUNCTION comprobar_origen_detalle();
+
+CREATE FUNCTION verificar_detalle_venta() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE
-    t transaccion%ROWTYPE;
+    compra_id uuid;
+    monto bigint;
     suma numeric;
 BEGIN
-    SELECT * INTO t FROM transaccion WHERE id = NEW.transaccion_id FOR NO KEY UPDATE;
-    SELECT sum(cantidad::numeric * precio_unitario_centavos) INTO suma FROM detalle_venta WHERE transaccion_id = t.id;
-    IF t.tipo IS DISTINCT FROM 'COMPRA' OR suma IS DISTINCT FROM t.monto_centavos::numeric THEN
-        RAISE EXCEPTION 'El detalle de venta no cuadra con la compra %', NEW.transaccion_id USING ERRCODE = '23514';
+    IF TG_TABLE_NAME = 'transaccion' THEN
+        compra_id := NEW.id;
+    ELSE
+        compra_id := NEW.transaccion_id;
+    END IF;
+    SELECT monto_centavos INTO monto FROM transaccion WHERE id = compra_id;
+    SELECT sum(cantidad::numeric * precio_unitario_centavos) INTO suma FROM detalle_venta WHERE transaccion_id = compra_id;
+    IF suma IS DISTINCT FROM monto::numeric THEN
+        RAISE EXCEPTION 'El detalle de venta no cuadra con la compra %', compra_id USING ERRCODE = '23514';
     END IF;
     RETURN NULL;
 END;
 $$;
-CREATE CONSTRAINT TRIGGER detalle_venta_cuadra AFTER INSERT ON detalle_venta
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION verificar_detalle_venta();
+CREATE CONSTRAINT TRIGGER compra_con_detalle AFTER INSERT ON transaccion DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW WHEN (NEW.tipo = 'COMPRA') EXECUTE FUNCTION verificar_detalle_venta();
+CREATE CONSTRAINT TRIGGER detalle_venta_cuadra AFTER INSERT ON detalle_venta DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION verificar_detalle_venta();
 
 COMMIT;
