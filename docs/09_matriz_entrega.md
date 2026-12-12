@@ -45,7 +45,7 @@
 
 | Req. | Qué pide | Estado | Evidencia o falta |
 | :--- | :--- | :--- | :--- |
-| RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | ⛔ sin medir | Requiere el flujo de caja. El evaluador solo mide 0.07 ms p95 (#85). |
+| RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | 🟡 servidor local | #104 registra 3.000 cobros sintéticos con 20 concurrentes, sin errores. p95 del ledger entre 133,7 y 141,6 ms. Falta medir el recorrido desde el dispositivo con sesión real. |
 | RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. El #121 comprueba dos entregas fuera de la ventana (±305 s), HTTP 401 y cero efectos en PostgreSQL. Pendiente medir la respuesta HTTP 2xx en el entorno de integración. |
 | RNF-03 | Partida doble, centavos enteros, asientos inmutables | ✅ | #57 y las pruebas `asientos-ledger`. |
 | RNF-04 | Datos de menores | 🟡 | Cifrado de alérgenos en #85; token NDEF sin datos personales en #89. |
