@@ -50,3 +50,17 @@ La secuencia del esquema de incidencias requiere desplegar primero #114 en todos
 4. Si falla el acceso, la integridad o la atribución de un pago, detener la promoción y restaurar la imagen de aplicación registrada. Revisar el estado de los datos antes de cualquier actuación sobre PostgreSQL.
 
 El [procedimiento de integración](./desarrollo/entorno-https.md) documenta el respaldo, la imagen desplegada y el mecanismo de retorno de la aplicación. El [contrato del ledger](./contratos/ledger.md) fija quién puede leer saldo e historial y cómo se representan cobros y reversos.
+
+## Ensayo local de carga e imagen (#23)
+
+Con el árbol 96154ad, el evaluador de #85 y una base PostgreSQL por loopback, se midió el tiempo de llamada a `cobrar` hasta su respuesta. Se limitaron Node y PostgreSQL a dos CPU. En cada repetición se usó un esquema nuevo, una misma cuenta sintética con 1.000 centavos y 50 lotes de 20 compras concurrentes de un centavo con llaves distintas. El escenario concentra la contención sobre una sola cuenta.
+
+| Repetición | Compras confirmadas | Errores | Saldo final | p50 | p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.000 | 0 | 0 | 88,9 ms | 141,6 ms |
+| 2 | 1.000 | 0 | 0 | 87,3 ms | 135,9 ms |
+| 3 | 1.000 | 0 | 0 | 84,2 ms | 133,7 ms |
+
+El cronometraje cubre la operación local del ledger. Para evaluar el objetivo de 800 ms en caja se necesita medir la interacción del dispositivo con una sesión y la ruta POS del entorno de integración.
+
+El Dockerfile produjo la imagen local `nutripey-ensayo:96154ad`. Se arrancaron por separado esa imagen y la versión previa `nutripey-app:d7b64bb`. Ambas respondieron 200 en /api/health y pasaron el healthcheck del contenedor. La prueba de recuperación del #122 verificó datos y permisos en una base restaurada. Sigue pendiente el ensayo conjunto de aplicación y datos en AWS.
