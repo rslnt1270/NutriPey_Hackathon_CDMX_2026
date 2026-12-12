@@ -3,7 +3,7 @@
 Cobro sin efectivo para cooperativas escolares, con recarga por CoDi y cumplimiento de la norma de alimentación saludable.
 
 > Proyecto del **Hackatón México 2026** (AI Builders México, SpaceXAI Ambassadors, pey, SEDECO CDMX y Cursor).
-> Estado: **base de aplicación**. Next.js arranca y dispone de pruebas de humo; Pagos y Campus aún no están implementados. Entrega principal: **12 de diciembre de 2026**; el kickoff del 15 de noviembre es un prototipo previo. Punto de retoma: [docs/07_estado_y_siguientes_pasos.md](./docs/07_estado_y_siguientes_pasos.md).
+> Estado al 12 de diciembre: en `main` están la creación de recarga QR, la verificación del webhook y la acreditación CoDi idempotente. El cobro y la interfaz del tutor se están validando en ramas de integración. Entrega principal: **12 de diciembre de 2026**; el kickoff del 15 de noviembre es un prototipo previo. Para retomar el trabajo, consulta la [deuda técnica y secuencia de entrega](./docs/10_deuda_y_secuencia_entrega.md).
 
 ## Resumen
 

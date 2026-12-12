@@ -1,5 +1,7 @@
 # Estado del Proyecto y Siguientes Pasos
 
+> Para el estado del 12 de diciembre, consulta la [secuencia de entrega y los ensayos de integración](./10_deuda_y_secuencia_entrega.md). Las secciones siguientes conservan el registro histórico.
+
 **Corte:** 15 de noviembre de 2026. Entrega principal: **12 diciembre**; kickoff: prototipo independiente.
 **Propósito:** punto de retoma. Quien abra el repo, persona o agente, empieza aquí.
 
