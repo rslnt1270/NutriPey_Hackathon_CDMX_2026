@@ -220,6 +220,14 @@ erDiagram
     }
 ```
 
+**`REGLA_TUTOR` por partes.** #79 crea la tabla solo con `estudiante_id` y `tope_diario_centavos`; Campus agrega `alergenos_prohibidos_cifrado`, `categorias_bloqueadas` y `updated_at` en su propia migración. Significado del tope:
+
+- Sin fila para el alumno, o `tope_diario_centavos IS NULL`: sin tope diario.
+- `0`: bloquea toda compra.
+- Un valor positivo: máximo de centavos que el alumno puede gastar en el día.
+
+`nutripey_app` tiene `SELECT` sobre la tabla completa y ningún permiso de escritura. Cuando llegue `alergenos_prohibidos_cifrado`, revisar ese `SELECT` de tabla completa, porque la app podría leer el dato sensible sin un permiso nuevo.
+
 ---
 
 ## 2. Contabilidad
@@ -320,3 +328,7 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 - Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
 - Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
 - `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.
+
+## 8. Lectura de saldo (#7)
+
+`saldo` (`src/server/ledger/saldo.ts`) autoriza con el vínculo o el operador bloqueados `FOR SHARE`, unidos con `estudiante` y `cooperativa` para comprobar el ámbito. CAJERO y ADMIN activos leen. Saldo, gasto de hoy y tope salen de una sola sentencia. `gastadoHoyCentavos` suma las compras del día en `America/Mexico_City` que no tienen reverso, así que anular una compra de ayer no amplía el tope de hoy. Si el alumno todavía no tiene cuenta de anticipo, el saldo es 0; si su cuenta es de otra cooperativa, la respuesta es 403. Sin fila en `regla_tutor`, el tope es nulo.
