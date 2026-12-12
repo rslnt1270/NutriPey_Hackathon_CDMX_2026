@@ -20,15 +20,15 @@
 | RF-02 | Recarga CoDi por push | ⛔ | #24 | Sin PR. |
 | RF-03 | Webhook verificado | ✅ | #73 (#9) | — |
 | RF-04 | Acreditación única | ✅ | #70, #72, #73 | — |
-| RF-05 | Pago sin recarga a revisión | ✅ base · 🟡 bandeja | #62 · #78 (#75, cambios solicitados) | Corregir la revisión de Codex en #78. |
-| RF-06 | Conciliación | 🟡 | #81, #88 (#16) | #81 tiene cambios solicitados; #88 está pendiente de revisión. |
+| RF-05 | Pago sin recarga a revisión | ✅ base · 🟡 bandeja | #62 · #78 (#75, cambios solicitados) | El escritor compatible #114 precede a la migración #78. Las 36 pruebas de regresión pasaron; falta revisión del último commit. |
+| RF-06 | Conciliación | 🟡 | #81, #88 (#16) | #103 corrige la paginación y #107 aísla los errores por cuenta. El #126 reanuda el recorrido con el cursor de #113 y los permisos de #118. Falta completar la revisión y la promoción. |
 | RF-07 | Estado de la recarga en pantalla | 🟡 🧪 | #83, #95 (#14) | Consulta periódica sobre la fuente simulada. |
 | RF-08 | Recarga en efectivo | ⛔ | #25 | Sin PR. |
 | RF-09 | Lectura NFC (`NDEFReader`) | ⛔ | #14, #17 | El formato de la credencial (token NDEF) se define en #89. |
 | RF-10 | Alternativas a NFC: abrir la URL NDEF con el lector nativo, código QR de la credencial, o matrícula más PIN con límite de intentos | ⛔ | #14 | Ninguno de los tres caminos está implementado. |
-| RF-11 | Cobro en una sola llamada | 🟡 | #89 → #93 → #90 → #94 (#10), evaluador #85 (#84) | Cambios solicitados: #89 y #94 tienen bloqueantes. Falta la ruta `POST /api/pos/cobrar` y exportar `cobrar`. |
+| RF-11 | Cobro en una sola llamada | 🟡 | #89 → #93 → #90 → #94 (#10), evaluador #85 (#84) | Los cuatro PR recibieron correcciones y conservan revisiones con cambios solicitados. Falta la ruta `POST /api/pos/cobrar` y exportar `cobrar`. |
 | RF-12 | Atomicidad e idempotencia | 🟡 | #90, #94 | Igual que RF-11. |
-| RF-13 | Anulación en 2 minutos | ⛔ | #10 | No hay `anular` en los PR abiertos. |
+| RF-13 | Anulación en 2 minutos | 🟡 | #117 y #129 | Las pruebas cubren ventana de 120 s, devolución de saldo, liberación de tope, concurrencia y llamada pública. Falta conectar la operación autenticada del POS e integrar las ramas. |
 | RF-14 | Verificación visual | 🟡 parcial | #94 devuelve iniciales y grupo | No hay pantalla de caja. La foto no se muestra porque falta el consentimiento de foto. |
 | RF-15 | Suspensión de credencial | 🟡 esquema | #89 (estados de la credencial) | Falta la pantalla y los permisos (#14). |
 | RF-16 | Catálogo conforme a la SEP | 🟡 esquema | #89 (`producto` con sellos y leyendas, y regla de publicación) | Falta la pantalla de catálogo (`src/server/catalogo/`). |
@@ -83,10 +83,10 @@
 
 ## Riesgos para el 12 de diciembre
 
-1. **El cobro no está fusionado.** La cadena #89 → #94 tiene bloqueantes de la revisión cruzada. Sin ella no hay caja, no se valida Pagos (#12) y no se cumplen RF-11 a RF-14.
+1. **El cobro no está fusionado.** La cadena #89 → #94 espera nueva revisión sobre los commits corregidos. Sin ella no hay caja, no se valida Pagos (#12) y no se cumplen RF-11 a RF-14.
 2. **Ninguna regla del tutor se aplica todavía de punta a punta.** El evaluador (#85) existe, pero `cobrar` le pasa alérgenos y categorías vacíos hasta que exista la migración de esas columnas y del consentimiento. El tope diario es lo más cercano: está persistido en #80 (aprobado, sin fusionar) y lo lee `cobrar`. Aun así, falta la ruta `POST /api/pos/cobrar` y probar ahí un cobro permitido y otro rechazado.
-3. **Falta la anulación (RF-13).** Es parte de la evidencia de #12: "reverso restaura saldo y límite".
-4. **No hay sesión de tutor ni de cajero.** Las pantallas solo pueden mostrarse con la fuente simulada.
+3. **La anulación está en PR (RF-13).** #117 y #129 la verifican contra PostgreSQL. Quedan la integración y su ejecución desde caja.
+4. **No hay sesión de tutor ni de cajero.** Las pantallas usan la fuente simulada. El contrato propuesto de alta, sesión y revocación se revisa en #127.
 
 **Propuesta de recorte:**
 - **Código fusionado con pruebas:** creación de la recarga QR, webhook verificado y acreditación única (✅). El pago de un centavo consta en #5. Para presentar el flujo completo falta verificar su acreditación por webhook y la lectura autorizada de saldo (RNF-07).
