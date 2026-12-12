@@ -223,6 +223,21 @@ function acreditarRecarga(
 - RN-02 **no** bloquea un pago CoDi ya recibido (eso se aplica al crear el cobro en #26). En efectivo sí se rechaza con `LIMITE_EFECTIVO` si se supera el tope mensual de efectivo.
 - Asientos: en CODI, débito `BANCO` y crédito `ANTICIPO_ALUMNO`; en EFECTIVO, débito `CAJA_EFECTIVO` y crédito `ANTICIPO_ALUMNO`.
 
+### `registrarIncidenciaPago` (conciliación, #91)
+
+El conciliador invoca esta operación al encontrar un pago liquidado cuyo importe carece de un literal exacto, es cero o supera el máximo admitido. Solo recibe identificadores que obtuvo del servidor de pey y de la cuenta que consultó.
+
+```ts
+function registrarIncidenciaPago(input: {
+  peyTransactionId: string;
+  bankAccountId: string;
+}): Promise<void>;
+```
+
+El ledger valida ambos identificadores (1 a 200 caracteres, sin NUL). Guarda el motivo `REVISION_MANUAL`, la fuente `CONCILIADOR` y el identificador de la cuenta. Deja nulos el importe y la recarga mientras carezca de evidencia suficiente para asociarlos. La operación concluye tras confirmar la escritura y conserva la incidencia previa de ese pago si ya existía. Los reintentos concurrentes deben producir una sola incidencia por `peyTransactionId`. Una incidencia resuelta conserva su resolución. Los asientos, saldos y estados de recarga quedan intactos.
+
+La implementación requiere la bandeja de #75 y una restricción que permita `REVISION_MANUAL` sin recarga. La prueba de aceptación cubre un importe no representable, cero y exceso de tope, tres intentos concurrentes por pago, fallo de escritura seguido de reintento y el cruce con una acreditación válida del mismo pago. Si la acreditación ya se confirmó, una repetición con monto inválido debe conservar el pago resuelto.
+
 ### `registrarReembolso` (RN-05, #29)
 
 Registra una devolución que la cooperativa **ya hizo** por transferencia fuera de la plataforma. No mueve dinero real.
