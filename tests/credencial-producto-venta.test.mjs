@@ -189,23 +189,20 @@ test('detalle_venta: solo de una COMPRA de la misma cooperativa, cuadra con el m
   assert.equal(await codigo(client.query('DELETE FROM detalle_venta')), '55000');
   assert.equal((await uno(client, 'SELECT count(*)::int AS n FROM detalle_venta')).n, 1);
 
-  // Concurrencia: dos transacciones agregan detalle a la misma COMPRA sin detalle. Sin el bloqueo de la
-  // transacción ambas verían solo su partida (500 = 500) y la compra quedaría con detalle doble.
-  const sola = await mover('COMPRA', 500, anticipo, ingreso, []);
+  assert.equal(await codigo(mover('COMPRA', 500, anticipo, ingreso, [])), '23514', 'compra sin partidas');
+  const [primera, segunda] = await Promise.all([otra(), otra()]);
   const otroProducto = await producto(coop);
-  const [c1, c2] = [await otra(), await otra()];
-  const detalle = async (c, prod) => {
-    await c.query('BEGIN');
-    await c.query(`INSERT INTO detalle_venta(transaccion_id,cooperativa_id,producto_id,cantidad,precio_unitario_centavos)
-      VALUES ($1,$2,$3,1,500)`, [sola, coop, prod]);
-    await c.query('SET CONSTRAINTS ALL IMMEDIATE');
+  await Promise.all([primera, segunda].map(async (db) => {
+    await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    await db.query('SELECT pg_current_snapshot()');
+  }));
+  const anexar = async (db) => {
+    const resultado = await codigo(db.query(`INSERT INTO detalle_venta
+      (transaccion_id,cooperativa_id,producto_id,cantidad,precio_unitario_centavos)
+      VALUES ($1,$2,$3,1,500)`, [compra, coop, otroProducto]));
+    await db.query('ROLLBACK');
+    return resultado;
   };
-  await detalle(c1, p);
-  const segunda = codigo(detalle(c2, otroProducto));
-  const espera = await Promise.race([segunda.then(() => 'terminó'), new Promise((r) => setTimeout(() => r('esperando'), 300))]);
-  assert.equal(espera, 'esperando', 'la segunda espera el bloqueo de la primera');
-  await c1.query('COMMIT');
-  assert.equal(await segunda, '23514', 'la segunda ve la partida de la primera y no cuadra');
-  await c2.query('ROLLBACK');
-  assert.equal((await uno(client, 'SELECT count(*)::int AS n FROM detalle_venta WHERE transaccion_id=$1', [sola])).n, 1);
+  assert.deepEqual(await Promise.all([anexar(primera), anexar(segunda)]), ['23514', '23514']);
+  assert.equal((await uno(client, 'SELECT sum(cantidad*precio_unitario_centavos)::int AS total FROM detalle_venta WHERE transaccion_id=$1', [compra])).total, 1000);
 }));
