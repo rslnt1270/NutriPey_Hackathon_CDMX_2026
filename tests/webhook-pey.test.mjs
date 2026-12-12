@@ -60,11 +60,10 @@ function pago(r, extra = {}) {
     type: qr ? 'codi.qr.payment_received' : 'codi.pn.payment_received', ...extra };
 }
 
-function entrega(cuerpo, { id = 'msg_' + randomUUID(), secreto = SECRETO, firma } = {}) {
+function entrega(cuerpo, { id = 'msg_' + randomUUID(), secreto = SECRETO, firma, fecha = new Date() } = {}) {
   const crudo = typeof cuerpo === 'string' ? cuerpo : JSON.stringify(cuerpo);
-  const ahora = new Date();
-  const headers = { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': String(Math.floor(ahora.getTime() / 1000)) };
-  if (firma !== null) headers['webhook-signature'] = firma ?? new Webhook(secreto).sign(id, ahora, crudo);
+  const headers = { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': String(Math.floor(fecha.getTime() / 1000)) };
+  if (firma !== null) headers['webhook-signature'] = firma ?? new Webhook(secreto).sign(id, fecha, crudo);
   return new globalThis.Request('http://localhost/api/webhooks/pey', { method: 'POST', headers, body: crudo });
 }
 const enviar = async (s, cuerpo, opciones) => {
@@ -85,6 +84,22 @@ test('firma inválida, ausente, de otro secreto o sin secreto configurado (500):
   // Sin secreto es falla de configuración nuestra: 500 para que pey reintente, y sin filas.
   for (const secreto of [undefined, '']) assert.equal((await s.recibir(entrega(pago(r)), { secreto })).status, 500);
   for (const tabla of ['webhook_evento', 'incidencia_pago', 'transaccion']) assert.equal(await contar(s, tabla), 0, tabla);
+}));
+
+test('RNF-02: la fecha de la firma limita la entrega antes de registrar efectos', () => isolated(async (s) => {
+  const r = await recarga(s, { monto: 1 });
+  const cuerpo = pago(r, { amount: 0.01 });
+  const base = Date.now();
+  for (const segundos of [-305, 305]) {
+    const respuesta = await enviar(s, cuerpo, { fecha: new Date(base + segundos * 1000) });
+    assert.equal(respuesta.status, 401);
+  }
+  for (const tabla of ['webhook_evento', 'incidencia_pago', 'acreditacion_recarga', 'transaccion', 'asiento_contable']) {
+    assert.equal(await contar(s, tabla), 0, tabla);
+  }
+  const valida = await enviar(s, cuerpo, { fecha: new Date(base - 290_000) });
+  assert.deepEqual(valida, { status: 200, body: { resultado: 'ACREDITADO' } });
+  assert.equal(await saldo(s), 1);
 }));
 
 test('evento válido acredita; el mismo webhook-id tres veces da una acreditación', () => isolated(async (s) => {
