@@ -93,6 +93,9 @@ BEGIN
         ('tutor', 'SELECT, INSERT (id, nombre_completo, telefono, umbral_saldo_bajo_centavos),
             UPDATE (nombre_completo, telefono, umbral_saldo_bajo_centavos)'),
         ('regla_tutor', 'SELECT'),
+        ('credencial', 'SELECT'),
+        ('producto', 'SELECT'),
+        ('detalle_venta', 'SELECT, INSERT (transaccion_id, cooperativa_id, producto_id, cantidad, precio_unitario_centavos)'),
         ('tutor_estudiante', 'SELECT, INSERT (id, tutor_id, estudiante_id, puede_configurar_reglas),
             UPDATE (puede_configurar_reglas, revocado_en)')
     ) AS t(tabla, permisos) WHERE to_regclass('public.' || tabla) IS NOT NULL LOOP

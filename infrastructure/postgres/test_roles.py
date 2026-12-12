@@ -169,12 +169,24 @@ class Roles(unittest.TestCase):
         self.assertEqual(self.sql('SELECT sum(saldo_centavos) FROM cuenta_ledger', 'nutripey_app').stdout.strip(), '10')
 
         self.sql("INSERT INTO cuenta_ledger(id,escuela_id,cooperativa_id,tipo) VALUES ('00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','INGRESO_VENTAS')", 'nutripey_app')
+        cooperativa = '00000000-0000-0000-0000-000000000002'
+        producto = str(uuid4())
+        self.sql(f"""INSERT INTO producto(id, cooperativa_id, nombre, precio_centavos, categoria, publicable)
+                     VALUES ('{producto}', '{cooperativa}', 'Agua simulada', 1, 'BEBIDA', true)""")
+        self.assertEqual(self.sql(f"SELECT id FROM producto WHERE id='{producto}'", 'nutripey_app').stdout.strip(), producto)
+        self.sql('SELECT id FROM credencial', 'nutripey_app')
+
         def movement(key, tipo='COMPRA', origin=None):
             tid = str(uuid4())
             debit, credit = ('5', '7') if tipo == 'COMPRA' else ('4', '5')
             if tipo == 'REVERSO':
                 debit, credit = '7', '5'
             ref = f"'{origin}'" if origin else 'NULL'
+            detalle = ''
+            if tipo == 'COMPRA':
+                detalle = f"""INSERT INTO detalle_venta
+                    (transaccion_id, cooperativa_id, producto_id, cantidad, precio_unitario_centavos)
+                    VALUES ('{tid}', '{cooperativa}', '{producto}', 1, 1);"""
             return self.sql(f"""\\set VERBOSITY sqlstate
               BEGIN;
               SELECT id FROM cuenta_ledger ORDER BY id FOR UPDATE;
@@ -183,12 +195,15 @@ class Roles(unittest.TestCase):
               INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos) VALUES
               ('{tid}','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-00000000000{debit}','DEBITO',1),
               ('{tid}','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-00000000000{credit}','CREDITO',1);
+              {detalle}
               COMMIT;
             """, 'nutripey_app', ok=False)
         with ThreadPoolExecutor(max_workers=20) as pool:
             results = list(pool.map(lambda i: movement(str(i)), range(20)))
         self.assertEqual(sum(p.returncode == 0 for p in results), 5)
         self.assertTrue(all('23514' in p.stderr for p in results if p.returncode))
+        self.assertEqual(self.sql(f"SELECT count(*) FROM detalle_venta WHERE producto_id='{producto}'",
+                                  'nutripey_app').stdout.strip(), '5')
         self.assertEqual(movement('repetida', 'RECARGA_CODI').returncode, 0)
         for _ in range(2):
             self.assertIn('23505', movement('repetida', 'RECARGA_CODI').stderr)
@@ -203,6 +218,20 @@ class Roles(unittest.TestCase):
         self.assertEqual(self.sql("SELECT count(*) FROM cuenta_ledger c WHERE saldo_centavos <> (SELECT coalesce(sum(CASE WHEN (c.tipo IN ('BANCO','CAJA_EFECTIVO'))=(a.tipo_asiento='DEBITO') THEN monto_centavos ELSE -monto_centavos END),0) FROM asiento_contable a WHERE a.cuenta_ledger_id=c.id)").stdout.strip(), '0')
         p = self.sql("\\set VERBOSITY sqlstate\nUPDATE cuenta_ledger SET id=gen_random_uuid()", 'nutripey_app', ok=False)
         self.assertIn('55000', p.stderr)
+
+    def test_permisos_de_cobro(self):
+        # La aplicación registra la venta. El alta de credenciales pertenece al flujo de emisión.
+        sentencias = [
+            "INSERT INTO credencial(tipo,token_hash) VALUES ('QR',decode(repeat('ab',32),'hex'))",
+            "UPDATE credencial SET status='ACTIVA'", "DELETE FROM credencial",
+            "INSERT INTO producto(nombre) VALUES ('Simulado')", 'UPDATE producto SET precio_centavos=2',
+            'UPDATE detalle_venta SET cantidad=2', 'DELETE FROM detalle_venta',
+        ]
+        for sql in sentencias:
+            with self.subTest(sql=sql):
+                respuesta = self.sql('\\set VERBOSITY sqlstate\n' + sql, 'nutripey_app', ok=False)
+                self.assertNotEqual(respuesta.returncode, 0)
+                self.assertIn('42501', respuesta.stderr)
 
     def test_roles_y_propiedad(self):
         self.assertEqual(self.sql("SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname='nutripey_app'").stdout.strip(), 'f')
