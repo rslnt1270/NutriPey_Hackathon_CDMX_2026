@@ -112,3 +112,5 @@ export { acreditarRecarga } from './recargas.ts';
 export type { EvidenciaCodi, MotivoRechazoRecarga, ResultadoAcreditacion } from './recargas.ts';
 export { saldo } from './saldo.ts';
 export type { ActorLectura, Saldo } from './saldo.ts';
+export { anular } from './anular.ts';
+export type { EntradaAnulacion, ResultadoAnulacion } from './anular.ts';

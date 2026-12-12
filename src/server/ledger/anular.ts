@@ -15,15 +15,15 @@ type Motivo = 'NO_ENCONTRADA' | 'FUERA_DE_VENTANA' | 'YA_ANULADA';
 type Confirmacion = { ok: true; reversoId: string; saldoCentavos: Centavos };
 export type ResultadoAnulacion = Confirmacion | { ok: false; motivo: Motivo };
 
-class Rechazo extends ErrorInterno {
-  readonly motivo: Motivo;
-  constructor(motivo: Motivo) {
-    super('Reverso rechazado');
-    this.motivo = motivo;
-  }
-}
-
 export function crearAnular(db: pg.Pool) {
+  class Rechazo extends ErrorInterno {
+    readonly motivo: Motivo;
+    constructor(motivo: Motivo) {
+      super('Reverso rechazado');
+      this.motivo = motivo;
+    }
+  }
+
   async function anular(input: EntradaAnulacion): Promise<ResultadoAnulacion> {
     const cooperativa = uuid(input?.cooperativaId, 'cooperativaId');
     const operador = uuid(input?.operadorId, 'operadorId');
