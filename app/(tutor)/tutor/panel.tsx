@@ -1,11 +1,12 @@
 'use client';
 // Pantalla del tutor (#14): saldo del alumno y recarga CoDi QR.
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
 import type { AlumnoTutor } from '../_datos/fuente.ts';
 import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago, type Resultado } from './acciones.ts';
 import { MONTOS_CENTAVOS, MONTO_INICIAL, errorDefinitivo, sigueVigente } from './decisiones.ts';
 import { aplicarConsulta, mxn, sigueAbierta } from './estado.ts';
+import { crearImagenQr } from './imagen-qr.ts';
 import { actualizarLecturaSaldo, lecturaInicial } from './lectura-saldo.ts';
 
 const CONSULTA_MS = 3_000;
@@ -38,6 +39,7 @@ export function PanelTutor() {
   const siguienteLectura = useRef(0);
   const [monto, setMonto] = useState<number>(MONTO_INICIAL);
   const [qr, setQr] = useState<string | null>(null);
+  const imagenQr = useMemo(() => qr && crearImagenQr(qr), [qr]);
   const [recarga, setRecarga] = useState<ConsultaRecarga | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -181,7 +183,7 @@ export function PanelTutor() {
         <p role="status" aria-live="polite">
           {recarga?.estado === 'PENDIENTE' && (simulada
             ? `QR simulado de ${mxn(recarga.montoCentavos)}: en la demo, completa el pago con «Simular pago».`
-            : `Escanea el QR desde la app de tu banco para pagar ${mxn(recarga.montoCentavos)}.`)}
+            : `Recarga pendiente de ${mxn(recarga.montoCentavos)}.`)}
           {recarga?.estado === 'PAGADA' && `✅ Recarga de ${mxn(recarga.montoCentavos)} acreditada.`}
           {recarga?.estado === 'EXPIRADA' && 'El QR venció. Si pagaste a tiempo, la recarga aparecerá en unos minutos; si no, genera uno nuevo.'}
           {recarga?.estado === 'REVISION' && 'El pago está en revisión. Esta pantalla se actualizará cuando se confirme.'}
@@ -197,9 +199,14 @@ export function PanelTutor() {
           <div style={{ border: '1px solid #dfe3de', borderRadius: 8, padding: 12 }}>
             {recarga.estado === 'PENDIENTE' && qr && (
               <>
-                <p>{simulada ? 'Código del QR simulado (en la demo no se escanea):'
-                  : 'Contenido del QR (la imagen escaneable todavía no está disponible):'}</p>
-                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#f6f7f4', padding: 8 }}>{qr}</pre>
+                {ahora < Date.parse(recarga.expiraEn) && (imagenQr ? (
+                  <>
+                    <img src={imagenQr} alt={simulada ? 'Código QR de demostración' : 'Código QR de la recarga CoDi'}
+                      style={{ display: 'block', maxWidth: '100%', height: 'auto', imageRendering: 'pixelated' }} />
+                    <p>{simulada ? 'Este código es de demostración. Usa el botón para simular el pago.'
+                      : 'Escanea este código desde la aplicación de tu banco.'}</p>
+                  </>
+                ) : <p role="alert">No se pudo dibujar el código QR de esta recarga.</p>)}
                 <p>Vence en {restante(recarga.expiraEn, ahora)}.</p>
                 {simulada && <button type="button" onClick={pagarSimulado}>Simular pago (demo)</button>}
               </>
