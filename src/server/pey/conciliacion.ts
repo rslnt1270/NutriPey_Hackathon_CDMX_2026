@@ -39,7 +39,9 @@ const PENDING_O_PAID: Estados = ['PENDING', 'PAID'];
 function montoEnCentavos(t: TransaccionPey): number | null {
   try {
     // Con el literal de la respuesta: `1.0000000000000001` ya parseado vale 1 y daría 100 centavos.
-    const centavos = pesosACentavos(t.amount, literalDeAmount(t));
+    const literal = literalDeAmount(t);
+    if (literal === undefined) return null;
+    const centavos = pesosACentavos(t.amount, literal);
     // Un pago de $0 no es un pago válido: se revisa, no se acredita.
     return centavos > 0 ? centavos : null;
   } catch (e) {
@@ -51,6 +53,7 @@ function montoEnCentavos(t: TransaccionPey): number | null {
 type Estados = readonly TransaccionPey['status'][];
 
 function validarPagina(datos: unknown, estados: Estados): { items: TransaccionPey[]; nextToken: string | null } {
+  if (datos === null || typeof datos !== 'object') throw new ErrorPey(200, 'RESPUESTA_INVALIDA', null);
   const p = datos as { items?: unknown; nextToken?: unknown };
   const token = p.nextToken ?? null;
   // Un token vacío haría que el cliente pidiera otra vez la primera página.

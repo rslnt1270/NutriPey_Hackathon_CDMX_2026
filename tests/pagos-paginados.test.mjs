@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ErrorPey, crearClientePey } from '../src/server/pey/cliente.ts';
-import { ErrorPaginacion, recorrerPagosDeCuenta, recorrerPagosDeQr } from '../src/server/pey/conciliacion.ts';
+import { ErrorPaginacion, recorrerPaginas, recorrerPagosDeCuenta, recorrerPagosDeQr } from '../src/server/pey/conciliacion.ts';
 
 // #16: recorrido paginado de pagos. fetch simulado: nunca se llama a la API real de pey.
 function peyFalso(respuestas) {
@@ -144,4 +144,24 @@ test('ids vacíos se rechazan antes de llamar a pey', () => {
   assert.throws(() => recorrerPagosDeCuenta(cliente, ''), /bankAccountId obligatorio/);
   assert.throws(() => recorrerPagosDeQr(cliente, ''), /qrId obligatorio/);
   assert.equal(urls.length, 0);
+});
+
+test('un adaptador que copia el pago pierde el literal y deja su monto en revisión', async () => {
+  const { cliente } = peyFalso([[200, '{"items":[{"id":"a","status":"PAID","amount":1.0000000000000001}]}']]);
+  const adaptador = {
+    async pagosDeCuenta(id, token) {
+      const pagina = await cliente.pagosDeCuenta(id, token);
+      return { ...pagina, items: pagina.items.map((pago) => ({ ...pago })) };
+    },
+  };
+  const [pago] = await recolectar(recorrerPagosDeCuenta(adaptador, 'ba-1'));
+  assert.equal(pago.transaccion.amount, 1);
+  assert.equal(pago.montoCentavos, null);
+});
+
+test('una página nula tras una válida se reporta como respuesta inválida', async () => {
+  const paginas = [{ items: [pago('primero')], nextToken: 'otra' }, null];
+  const recorrido = recorrerPaginas(async () => paginas.shift(), ['PAID']);
+  assert.equal((await recorrido.next()).value.transaccion.id, 'primero');
+  await assert.rejects(recorrido.next(), (e) => e instanceof ErrorPey && e.status === 200 && e.tipo === 'RESPUESTA_INVALIDA');
 });
