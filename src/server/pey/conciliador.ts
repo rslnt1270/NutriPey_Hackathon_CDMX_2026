@@ -21,11 +21,11 @@ export type DependenciasConciliador = {
  * Solo conteos: sin ids, montos ni datos del pagador. `sinMonto`: monto no convertible, $0 o sobre
  * el tope; no se acredita y el ledger no deja incidencia.
  */
-type Conteo = 'cuentas' | 'cuentasIncompletas' | 'pagos' | 'acreditados' | 'duplicados' | 'sinRecarga' | 'incidencias' | 'sinMonto' | 'errores';
+type Conteo = 'cuentas' | 'cuentasIncompletas' | 'cuentasNoVisibles' | 'pagos' | 'acreditados' | 'duplicados' | 'sinRecarga' | 'incidencias' | 'sinMonto' | 'errores';
 export type ResumenConciliacion = { estado: 'COMPLETO' | 'PARCIAL' } & Record<Conteo, number>;
 
 function vacio(): ResumenConciliacion {
-  return { estado: 'COMPLETO', cuentas: 0, cuentasIncompletas: 0, pagos: 0, acreditados: 0, duplicados: 0,
+  return { estado: 'COMPLETO', cuentas: 0, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 0, acreditados: 0, duplicados: 0,
     sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 };
 }
 
@@ -73,16 +73,18 @@ async function procesar(deps: DependenciasConciliador, db: pg.Pool, pago: PagoPe
     console.error('conciliador: fallo al acreditar', { peyTransactionId, error: error instanceof Error ? error.name : 'desconocido' });
     // Invariante rota en un pago: se sigue con los demás. Lo transitorio (BD caída, 503 del
     // ledger) detiene la cuenta: la siguiente corrida la repite completa.
-    return error instanceof ErrorInterno ? 'errores' : 'DETENER';
+    const codigo = (error as { code?: unknown } | null)?.code;
+    const errorSqlPermanente = typeof codigo === 'string' && /^(22|23|28|42)[A-Z0-9]{3}$/.test(codigo);
+    return error instanceof ErrorInterno || errorSqlPermanente ? 'errores' : 'DETENER';
   }
 }
 
 /** Concilia una cuenta receptora. Un recorrido incompleto deja la cuenta como incompleta. */
 export async function conciliarCuenta(deps: DependenciasConciliador, bankAccountId: string): Promise<ResumenConciliacion> {
   const resumen = { ...vacio(), cuentas: 1 };
-  const db = deps.db();
   let completa = true;
   try {
+    const db = deps.db();
     for await (const pago of recorrerPagosDeCuenta(deps.cliente, bankAccountId, { maxPaginas: deps.maxPaginas })) {
       resumen.pagos++;
       const paso = await procesar(deps, db, pago, bankAccountId);
@@ -94,13 +96,23 @@ export async function conciliarCuenta(deps: DependenciasConciliador, bankAccount
       resumen[paso]++;
     }
   } catch (error) {
-    if (!(error instanceof ErrorPaginacion || error instanceof ErrorPey)) throw error;
-    completa = false;
-    console.warn('conciliador: recorrido incompleto', error instanceof ErrorPey
-      ? { error: error.name, status: error.status, tipo: error.tipo, requestId: error.requestId } : { error: error.name, paginas: error.paginas });
+    if (error instanceof ErrorPey && error.status === 404 && resumen.pagos === 0) {
+      resumen.cuentasNoVisibles = 1;
+      console.warn('conciliador: cuenta no visible', { requestId: error.requestId });
+    } else {
+      completa = false;
+      if (error instanceof ErrorPey) {
+        console.warn('conciliador: recorrido incompleto', { status: error.status, tipo: error.tipo, requestId: error.requestId });
+      } else if (error instanceof ErrorPaginacion) {
+        console.warn('conciliador: recorrido incompleto', { paginas: error.paginas });
+      } else {
+        resumen.errores++;
+        console.error('conciliador: fallo de cuenta', { error: error instanceof Error ? error.name : 'desconocido' });
+      }
+    }
   }
   if (!completa) resumen.cuentasIncompletas = 1;
-  resumen.estado = completa && resumen.errores === 0 ? 'COMPLETO' : 'PARCIAL';
+  resumen.estado = completa && resumen.errores === 0 && resumen.sinMonto === 0 ? 'COMPLETO' : 'PARCIAL';
   return resumen;
 }
 

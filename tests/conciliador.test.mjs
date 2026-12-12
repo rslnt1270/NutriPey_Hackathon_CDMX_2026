@@ -81,7 +81,7 @@ test('acredita pagos de varias páginas; una segunda corrida no duplica', () => 
   const r1 = await recarga(s), r2 = await recarga(s, { monto: 1050 });
   const p1 = pagoPey(r1), p2 = pagoPey(r2, { amount: 10.5 });
   const { cliente, urls } = peyFalso([pagina([p1], 'sig'), pagina([p2]), pagina([p1]), pagina([p2])]);
-  assert.deepEqual(await conciliarCuenta(deps(s, cliente), BANK), { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0,
+  assert.deepEqual(await conciliarCuenta(deps(s, cliente), BANK), { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0, cuentasNoVisibles: 0,
     pagos: 2, acreditados: 2, duplicados: 0, sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 });
   assert.match(urls[0], /\/transaction\/bank-account\/ba-ficticia$/);
   assert.match(urls[1], /nextToken=sig$/);
@@ -134,7 +134,7 @@ test('monto null, $0 o sobre el tope: no acredita ni detiene a los demás', () =
     pagoPey(r, { id: 'tx-precision', amount: 7 }), pagoPey(r, { id: 'tx-cero', amount: 0 }), pagoPey(r, { id: 'tx-tope', amount: 10000.01 }),
     pagoPey(buena, { id: 'tx-buena' })], nextToken: null }).replace('"amount":7', '"amount":1.0000000000000001');
   const res = await conciliarCuenta(deps(s, peyFalso([[200, crudo]]).cliente), BANK);
-  assert.equal(res.estado, 'COMPLETO');
+  assert.equal(res.estado, 'PARCIAL');
   assert.deepEqual([res.pagos, res.sinMonto, res.acreditados], [4, 3, 1]);
   assert.equal(await saldo(s), 100);
   assert.equal(await estado(s, r), 'PENDIENTE', 'sin monto válido no se toca la recarga');
@@ -168,7 +168,7 @@ test('recorrido parcial (error de pey o tope): estado PARCIAL; lo entregado se a
   assert.deepEqual([conTope.estado, conTope.cuentasIncompletas, conTope.duplicados, conTope.acreditados], ['PARCIAL', 1, 1, 1]);
 
   const total = await conciliarCooperativas(deps(s, peyFalso([[404, { error: { type: 'NOT_FOUND' } }]]).cliente));
-  assert.deepEqual([total.estado, total.cuentas, total.cuentasIncompletas, total.pagos], ['PARCIAL', 1, 1, 0]);
+  assert.deepEqual([total.estado, total.cuentas, total.cuentasNoVisibles, total.cuentasIncompletas, total.pagos], ['COMPLETO', 1, 1, 0, 0]);
   assert.equal(await contar(s, 'transaccion'), 2);
   assert.equal(await saldo(s), 200);
 }));
@@ -184,7 +184,7 @@ test('ledger caído detiene la cuenta como PARCIAL sin seguir llamando', () => i
 test('cron: secreto ausente o corto falla cerrado; token incorrecto 401; correcto da el resumen', async () => {
   const secreto = randomBytes(32).toString('base64url');
   let corridas = 0;
-  const resumen = { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0, pagos: 3, acreditados: 1, duplicados: 2,
+  const resumen = { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 3, acreditados: 1, duplicados: 2,
     sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 };
   const conciliar = async () => { corridas++; return resumen; };
   const req = (auth) => new globalThis.Request('http://localhost/api/cron/conciliar', { method: 'POST', headers: auth === undefined ? {} : { authorization: auth } });
@@ -214,3 +214,22 @@ test('cron: secreto ausente o corto falla cerrado; token incorrecto 401; correct
     console.error = error;
   }
 });
+
+test('una cuenta mal configurada no cancela la siguiente', async () => {
+  const db = () => ({ query: async () => ({ rows: [{ bank: '' }, { bank: BANK }] }) });
+  const { cliente } = peyFalso([pagina([])]);
+  const resumen = await conciliarCooperativas({ db, cliente });
+  assert.deepEqual([resumen.estado, resumen.cuentas, resumen.cuentasIncompletas, resumen.errores], ['PARCIAL', 2, 1, 1]);
+});
+
+test('un error SQL permanente de correlación se cuenta y permite procesar el pago siguiente', () => isolated(async (s) => {
+  const r = await recarga(s);
+  let consultas = 0;
+  const db = () => ({ query(sql, params) {
+    if (++consultas === 1) throw Object.assign(new Error('dato inválido'), { code: '22021' });
+    return s.pool.query(sql, params);
+  } });
+  const { cliente } = peyFalso([pagina([pagoPey(r), pagoPey(r)])]);
+  const resumen = await conciliarCuenta({ ...deps(s, cliente), db }, BANK);
+  assert.deepEqual([resumen.estado, resumen.pagos, resumen.acreditados, resumen.errores], ['PARCIAL', 2, 1, 1]);
+}));
