@@ -74,6 +74,8 @@ DO $$
 DECLARE g record;
 BEGIN
     FOR g IN SELECT * FROM (VALUES
+        ('cursor_conciliacion', 'SELECT, INSERT (cooperativa_id, bank_account_id, next_token),
+            UPDATE (bank_account_id, next_token, version)'),
         ('intento_operacion', 'SELECT, INSERT (id, cooperativa_id, operacion, llave, hash_entrada),
             UPDATE (estado, evaluaciones, ultimo_motivo, resultado, transaccion_id)'),
         ('auditoria_rechazo', 'SELECT, INSERT (id, intento_id, cooperativa_id, escuela_id, estudiante_id, motivo,
