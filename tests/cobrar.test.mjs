@@ -458,3 +458,29 @@ test('RF-13: ventana vencida, compra ajena y competencia entre llaves distintas'
   assert.equal(rs.filter((r) => r.motivo === 'YA_ANULADA').length, 3);
   assert.equal(await s.saldo(), 400);
 }));
+
+test('la entrada pública anular usa el pool configurado y conserva el resultado', () => isolated(async (s) => {
+  await s.recargar(300);
+  const compra = await s.ledger().cobrar(s.venta([{ productoId: await s.producto(200), cantidad: 1 }]));
+  const entrada = { cooperativaId: s.coop, operadorId: s.operador, transaccionId: compra.transaccionId, idempotencyKey: randomUUID() };
+  const { promisify } = await import('node:util');
+  const { execFile } = await import('node:child_process');
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  const { esquema } = await s.uno('SELECT current_schema() AS esquema');
+  url.searchParams.set('options', `-c search_path=${esquema},pg_catalog`);
+  // Un proceso consumidor con su propio pool evita compartir configuración global con otras pruebas.
+  const cliente = `
+    import { anular } from './src/server/ledger/index.ts';
+    import { poolPorDefecto } from './src/server/ledger/db.ts';
+    try {
+      const entrada = JSON.parse(process.argv[1]);
+      console.log(JSON.stringify([await anular(entrada), await anular(entrada)]));
+    } finally { await poolPorDefecto().end(); }`;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', cliente, JSON.stringify(entrada)],
+    { cwd: new URL('../', import.meta.url), env: { ...process.env, DATABASE_URL: url.href } });
+  const [primera, repetida] = JSON.parse(stdout);
+  assert.equal(primera.ok, true);
+  assert.equal(primera.saldoCentavos, 300);
+  assert.deepEqual(repetida, primera);
+  assert.equal(await s.contar("transaccion WHERE tipo='REVERSO'"), 1);
+}));
