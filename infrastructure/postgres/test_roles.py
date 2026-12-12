@@ -42,6 +42,20 @@ class Roles(unittest.TestCase):
             raise AssertionError(p.stderr)
         return p
 
+    def test_permisos_cursor_conciliacion(self):
+        if self.sql("SELECT to_regclass('public.cursor_conciliacion') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migración de #112')
+        escuela, coop = uuid4(), uuid4()
+        self.sql(f"""INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{escuela}','PRUEBA112','Ficticia');
+            INSERT INTO cooperativa(id,escuela_id,nombre,tipo_titular) VALUES ('{coop}','{escuela}','Ficticia','PERSON');""")
+        app = 'nutripey_app'
+        self.sql(f"""INSERT INTO cursor_conciliacion(cooperativa_id,bank_account_id,next_token)
+            VALUES ('{coop}','ba-ficticia','primero');
+            UPDATE cursor_conciliacion SET next_token=NULL,version=version+1 WHERE cooperativa_id='{coop}' AND version=1;""", app)
+        self.assertEqual(self.sql(f"SELECT version FROM cursor_conciliacion WHERE cooperativa_id='{coop}'", app).stdout.strip(), '2')
+        for cambio in ['DELETE FROM cursor_conciliacion', 'UPDATE cursor_conciliacion SET cooperativa_id=cooperativa_id']:
+            self.assertNotEqual(self.sql(cambio, app, ok=False).returncode, 0)
+
     def test_tabla_sin_grants_detiene_el_script(self):
         self.sql('CREATE TABLE public.sin_grants(id int)', 'nutripey_migracion')
         try:
