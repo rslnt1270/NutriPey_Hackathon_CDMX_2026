@@ -180,11 +180,13 @@ test('#86: valida y fecha con el mismo reloj (inicio de la transacción) y no cu
   await s.client.query('ALTER TABLE transaccion DISABLE TRIGGER transaccion_inmutable');
   await s.client.query("UPDATE transaccion SET created_at = date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City' - interval '1 second' WHERE id = $1", [ayer.transaccionId]);
   await s.client.query('ALTER TABLE transaccion ENABLE TRIGGER transaccion_inmutable');
-  // El anticipo bloqueado 300 ms por otra sesión: la compra queda fechada antes de que se libere,
-  // con el mismo now() que usó el corte del día.
   await s.client.query("BEGIN; SELECT 1 FROM cuenta_ledger WHERE tipo = 'ANTICIPO_ALUMNO' FOR UPDATE");
   const pendiente = s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 2 }]));
-  await esperar(300);
+  const limite = Date.now() + 1000;
+  while (!(await s.uno('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS espera')).espera) {
+    assert.ok(Date.now() < limite, 'el cobro llegó al bloqueo del anticipo');
+    await esperar(5);
+  }
   const liberado = (await s.uno('SELECT clock_timestamp() AS t')).t;
   await s.client.query('COMMIT');
   const hoy = await pendiente;

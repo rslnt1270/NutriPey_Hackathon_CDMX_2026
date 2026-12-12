@@ -1,3 +1,4 @@
+import { insertarDetalleCompra } from './fixtures/detalle-compra.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { ErrorEntrada, ErrorNoAutorizado } from '../src/server/ledger/index.ts';
 import { crearRecargas } from '../src/server/ledger/recargas.ts';
-import { crearSaldo } from '../src/server/ledger/saldo.ts';
+import { crearSaldo, sqlGastadoHoy } from '../src/server/ledger/saldo.ts';
 
 // #7: saldo autorizado contra PostgreSQL real. Datos ficticios; sin llamadas a pey.
 async function isolated(fn) {
@@ -69,6 +70,7 @@ async function compra(s, monto, { creadaEn = null, reversoEn = undefined } = {})
       VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8::timestamptz, now())) RETURNING id`, [s.escuela, s.coop, s.alumno, tipo, origen, randomUUID(), monto, creada]);
     await s.client.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
       VALUES ($1,$2,$3,'DEBITO',$5), ($1,$2,$4,'CREDITO',$5)`, [t.id, s.coop, debito, credito, monto]);
+    if (tipo === 'COMPRA') await insertarDetalleCompra(s.client, t.id, s.coop, monto);
     await s.client.query('COMMIT');
     return t.id;
   };
@@ -244,5 +246,28 @@ test('concurrencia: una lectura que espera a una revocación en curso no devuelv
   } finally {
     await revoca.query('ROLLBACK').catch(() => {});
     await revoca.end();
+  }
+}));
+
+test('reloj de cobro: un reverso libera el día original y la espera incluye una compra de la siguiente fecha CDMX', () => isolated(async (s) => {
+  await acreditar(s, 2000);
+  const { ayer, hoy, manana } = await s.uno(`WITH dia AS (
+    SELECT date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AS inicio)
+    SELECT (inicio - interval '1 minute') AT TIME ZONE 'America/Mexico_City' AS ayer,
+           inicio AT TIME ZONE 'America/Mexico_City' AS hoy,
+           (inicio + interval '1 day') AT TIME ZONE 'America/Mexico_City' AS manana FROM dia`);
+  await compra(s, 300, { creadaEn: ayer, reversoEn: hoy });
+  await compra(s, 500, { creadaEn: hoy });
+  const lector = await s.pool.connect();
+  try {
+    await lector.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const gasto = async () => Number((await lector.query(sqlGastadoHoy('now()'), [s.alumno, s.coop])).rows[0].coalesce);
+    assert.equal(await gasto(), 500);
+    // El reloj del lector sigue en el día original mientras otra conexión confirma la venta.
+    await compra(s, 100, { creadaEn: manana });
+    assert.equal(await gasto(), 600);
+  } finally {
+    await lector.query('ROLLBACK');
+    lector.release();
   }
 }));

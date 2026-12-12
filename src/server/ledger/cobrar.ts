@@ -139,7 +139,9 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
 
     // 2-3. Credencial activa de un alumno de la escuela de la cooperativa.
     const al = (await c.query(`SELECT cr.status, e.id, e.activo, e.nombre, e.grado_grupo FROM credencial cr
-      JOIN estudiante e ON e.id = cr.estudiante_id WHERE cr.token_hash = $1 AND e.escuela_id = $2`, [e.tokenHash, op.escuela_id])).rows[0];
+      JOIN estudiante e ON e.id = cr.estudiante_id WHERE cr.token_hash = $1 AND e.escuela_id = $2
+        AND NOT EXISTS (SELECT FROM cuenta_ledger WHERE tipo = 'ANTICIPO_ALUMNO' AND estudiante_id=e.id
+                        AND cooperativa_id <> $3)`, [e.tokenHash, op.escuela_id, e.cooperativaId])).rows[0];
     if (!al || al.status !== 'ACTIVA') return rechazo({ ok: false, motivo: 'CREDENCIAL_INVALIDA' });
     estudianteId = al.id;
     if (!al.activo) return rechazo({ ok: false, motivo: 'ALUMNO_INACTIVO' });
@@ -149,16 +151,11 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
       [op.escuela_id, e.cooperativaId]);
     const cuentas = (await c.query<{ id: string; tipo: string; cooperativa_id: string; saldo_centavos: string }>(
       `SELECT id, tipo, cooperativa_id, saldo_centavos FROM cuenta_ledger
-        WHERE (tipo = 'ANTICIPO_ALUMNO' AND estudiante_id = $1) OR (tipo = 'INGRESO_VENTAS' AND cooperativa_id = $2)
+        WHERE cooperativa_id = $2 AND ((tipo = 'ANTICIPO_ALUMNO' AND estudiante_id = $1) OR tipo = 'INGRESO_VENTAS')
         ORDER BY id FOR UPDATE`, [estudianteId, e.cooperativaId])).rows;
     const anticipo = cuentas.find((x) => x.tipo === 'ANTICIPO_ALUMNO');
     const ingreso = cuentas.find((x) => x.tipo === 'INGRESO_VENTAS');
     if (!ingreso) throw new ErrorInterno('Cuenta de ingresos inexistente');
-    // El anticipo del alumno es de otra cooperativa de la escuela: esta caja no puede cobrarle.
-    if (anticipo && anticipo.cooperativa_id !== e.cooperativaId) {
-      estudianteId = null;
-      return rechazo({ ok: false, motivo: 'CREDENCIAL_INVALIDA' });
-    }
     const saldo = anticipo ? centavosDeBd(anticipo.saldo_centavos) : 0;
     // Con los bloqueos tomados, cada sentencia restante (lectura única y escrituras) tiene 200 ms.
     await c.query(LIMITE_SENTENCIA);
