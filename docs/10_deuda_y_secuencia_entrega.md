@@ -25,6 +25,23 @@ Corte del 11 de diciembre de 2026, con main en ba2719a. Este documento acompaña
 | 2 · Entrega, eri2905 | #27/#96 y #51/#76 (demo a cargo de rslnt1270) | Confirmar URL, reglas y hora del evento, video, evidencia de NFC y reporte. Anotar qué flujo se mostró en integración y qué parte se mostró con datos simulados. |
 | 3 · Evaluaciones, responsables de #20 y #21 | Lambda/SQS y Bedrock | Registrar decisión y fundamento frente a la alternativa existente. Abrir implementación únicamente si la evaluación la justifica. |
 
+## Resultado del ensayo conjunto del 12 de diciembre
+
+El árbol de prueba 96154ad se construyó localmente sobre ba2719a. Conserva los dos contenidos que competían por la misma posición al unir el modelo de datos, las exportaciones de saldo/reembolso y las pruebas de permisos. Cuando se fusione cada PR, quien integre deberá repetir este ensayo sobre el SHA real.
+
+| Componente incluido | Revisión ensayada |
+| --- | --- |
+| Cobro, tope y permisos del esquema | #94 en 8b25a85, con #89, #93, #90 y #106 como antecedentes |
+| Campus y reglas | #110 en 6ab939a con #101 y #98, más el evaluador #85 |
+| Incidencias y conciliación | #78 en 5ee1538 con el escritor previo #114; #107 y la corrección de paginación #103 |
+| Cursor y reembolso | Esquema #113, permisos #118 y reembolso #87 |
+
+Con instalación desde el lockfile, `npm run check` pasó lint, tipos, compilación y **175/175 pruebas** contra PostgreSQL desechable. La ejecución separada de `python3 infrastructure/postgres/test_roles.py` pasó **11/11** con los roles de la aplicación. El escenario usa servicios de prueba y no acredita la operación bancaria ni la identidad de una sesión real.
+
+Quedan fuera de este ensayo la implementación de anulación #115, la reanudación del cron desde el cursor y el registro contable acordado en #91. El arreglo posterior del bloqueo de revocación en #77 (b1bf171) pasó por separado sus ocho pruebas de saldo.
+
+La secuencia del esquema de incidencias requiere desplegar primero #114 en todos los escritores. Las pruebas de acreditación pasaron 12/12 tanto con el esquema anterior como con el siguiente. Después se puede aplicar #78, donde pasaron 36/36 pruebas de acreditación y webhook. Para restaurar una versión de aplicación después de esa migración, la imagen debe incluir el escritor compatible.
+
 ## Decisión de despliegue
 
 1. Seleccionar SHA fusionado con CI verde y aprobación humana. Reconstruir y ejecutar la suite completa sobre ese SHA, incluidas las pruebas de concurrencia con PostgreSQL y el rol de aplicación.
