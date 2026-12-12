@@ -81,7 +81,7 @@ test('acredita pagos de varias páginas; una segunda corrida no duplica', () => 
   const r1 = await recarga(s), r2 = await recarga(s, { monto: 1050 });
   const p1 = pagoPey(r1), p2 = pagoPey(r2, { amount: 10.5 });
   const { cliente, urls } = peyFalso([pagina([p1], 'sig'), pagina([p2]), pagina([p1]), pagina([p2])]);
-  assert.deepEqual(await conciliarCuenta(deps(s, cliente), BANK), { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0, cuentasNoVisibles: 0,
+  assert.deepEqual(await conciliarCuenta(deps(s, cliente), BANK), { estado: 'COMPLETO', cuentas: 1, cuentasConContinuacion: 0, cuentasIncompletas: 0, cuentasNoVisibles: 0,
     pagos: 2, acreditados: 2, duplicados: 0, sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 });
   assert.match(urls[0], /\/transaction\/bank-account\/ba-ficticia$/);
   assert.match(urls[1], /nextToken=sig$/);
@@ -184,7 +184,7 @@ test('ledger caído detiene la cuenta como PARCIAL sin seguir llamando', () => i
 test('cron: secreto ausente o corto falla cerrado; token incorrecto 401; correcto da el resumen', async () => {
   const secreto = randomBytes(32).toString('base64url');
   let corridas = 0;
-  const resumen = { estado: 'COMPLETO', cuentas: 1, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 3, acreditados: 1, duplicados: 2,
+  const resumen = { estado: 'COMPLETO', cuentas: 1, cuentasConContinuacion: 0, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 3, acreditados: 1, duplicados: 2,
     sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 };
   const conciliar = async () => { corridas++; return resumen; };
   const req = (auth) => new globalThis.Request('http://localhost/api/cron/conciliar', { method: 'POST', headers: auth === undefined ? {} : { authorization: auth } });
@@ -232,4 +232,58 @@ test('un error SQL permanente de correlación se cuenta y permite procesar el pa
   const { cliente } = peyFalso([pagina([pagoPey(r), pagoPey(r)])]);
   const resumen = await conciliarCuenta({ ...deps(s, cliente), db }, BANK);
   assert.deepEqual([resumen.estado, resumen.pagos, resumen.acreditados, resumen.errores], ['PARCIAL', 2, 1, 1]);
+}));
+
+test('51 páginas en dos corridas con pago nuevo en la página más reciente', () => isolated(async (s) => {
+  const pagos = [];
+  for (let i = 0; i < 51; i++) pagos.push(pagoPey(await recarga(s)));
+  const paginas = pagos.map((p, i) => pagina([p], i === 50 ? null : 'pagina-' + (i + 1)));
+  const inicial = await conciliarCooperativas(deps(s, peyFalso(paginas.slice()).cliente));
+  assert.deepEqual([inicial.estado, inicial.acreditados, inicial.cuentasConContinuacion], ['COMPLETO', 50, 1]);
+  const leer = () => uno(s.pool, 'SELECT next_token,version FROM cursor_conciliacion');
+  assert.deepEqual(await leer(), { next_token: 'pagina-50', version: '1' });
+  const reciente = pagoPey(await recarga(s));
+  const segunda = peyFalso([pagina([reciente, pagos[0]], 'pagina-1'), paginas[50]]);
+  const final = await conciliarCooperativas(deps(s, segunda.cliente));
+  assert.deepEqual([final.estado, final.acreditados, final.duplicados, final.cuentasConContinuacion], ['COMPLETO', 2, 1, 0]);
+  assert.match(segunda.urls[1], /nextToken=pagina-50$/);
+  assert.deepEqual(await leer(), { next_token: null, version: '2' });
+  assert.equal(await saldo(s), 5200);
+}));
+
+test('token rechazado reinicia el historial y cambio de cuenta descarta el token anterior', () => isolated(async (s) => {
+  await s.pool.query('INSERT INTO cursor_conciliacion(cooperativa_id,bank_account_id,next_token) VALUES($1,$2,$3)', [s.coop, BANK, 'caducado']);
+  const invalido = peyFalso([pagina([]), [400, { error: { type: 'INVALID_TOKEN' } }]]);
+  const fallo = await conciliarCooperativas(deps(s, invalido.cliente));
+  assert.deepEqual([fallo.estado, fallo.errores], ['PARCIAL', 1]);
+  assert.equal((await uno(s.pool, 'SELECT next_token FROM cursor_conciliacion')).next_token, null);
+  await s.pool.query("UPDATE cursor_conciliacion SET next_token='otro-token-antiguo'");
+  await s.pool.query("UPDATE cooperativa SET pey_bank_account_id='ba-nueva' WHERE id=$1", [s.coop]);
+  const nueva = peyFalso([pagina([])]);
+  assert.equal((await conciliarCooperativas(deps(s, nueva.cliente))).estado, 'COMPLETO');
+  assert.deepEqual(nueva.urls, ['https://api.pey.mx/transaction/bank-account/ba-nueva']);
+  assert.deepEqual(await uno(s.pool, 'SELECT bank_account_id,next_token FROM cursor_conciliacion'), { bank_account_id: 'ba-nueva', next_token: null });
+}));
+
+test('fallo parcial conserva el cursor y una corrida lenta respeta el avance concurrente', () => isolated(async (s) => {
+  await s.pool.query('INSERT INTO cursor_conciliacion(cooperativa_id,bank_account_id,next_token) VALUES($1,$2,$3)', [s.coop, BANK, 't1']);
+  const parcial = peyFalso([pagina([]), pagina([], 't2'), [503, { error: { type: 'MAINTENANCE' } }]]);
+  assert.equal((await conciliarCooperativas(deps(s, parcial.cliente))).estado, 'PARCIAL');
+  const leer = () => uno(s.pool, 'SELECT next_token,version FROM cursor_conciliacion');
+  assert.deepEqual(await leer(), { next_token: 't1', version: '1' });
+  let iniciar, liberar;
+  const iniciada = new Promise((resolver) => { iniciar = resolver; });
+  const espera = new Promise((resolver) => { liberar = resolver; });
+  const lenta = peyFalso([pagina([]), pagina([], 'obsoleto')]);
+  const pagosDeCuenta = async (id, token) => {
+    if (token) { iniciar(); await espera; }
+    return lenta.cliente.pagosDeCuenta(id, token);
+  };
+  const corrida = conciliarCooperativas({ ...deps(s, { pagosDeCuenta }), maxPaginas: 1 });
+  await iniciada;
+  try {
+    await conciliarCooperativas({ ...deps(s, peyFalso([pagina([]), pagina([], 'vigente')]).cliente), maxPaginas: 1 });
+  } finally { liberar(); }
+  await corrida;
+  assert.deepEqual(await leer(), { next_token: 'vigente', version: '2' });
 }));

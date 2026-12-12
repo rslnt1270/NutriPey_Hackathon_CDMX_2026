@@ -21,11 +21,11 @@ export type DependenciasConciliador = {
  * Solo conteos: sin ids, montos ni datos del pagador. `sinMonto`: monto no convertible, $0 o sobre
  * el tope; no se acredita y el ledger no deja incidencia.
  */
-type Conteo = 'cuentas' | 'cuentasIncompletas' | 'cuentasNoVisibles' | 'pagos' | 'acreditados' | 'duplicados' | 'sinRecarga' | 'incidencias' | 'sinMonto' | 'errores';
+type Conteo = 'cuentas' | 'cuentasConContinuacion' | 'cuentasIncompletas' | 'cuentasNoVisibles' | 'pagos' | 'acreditados' | 'duplicados' | 'sinRecarga' | 'incidencias' | 'sinMonto' | 'errores';
 export type ResumenConciliacion = { estado: 'COMPLETO' | 'PARCIAL' } & Record<Conteo, number>;
 
 function vacio(): ResumenConciliacion {
-  return { estado: 'COMPLETO', cuentas: 0, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 0, acreditados: 0, duplicados: 0,
+  return { estado: 'COMPLETO', cuentas: 0, cuentasConContinuacion: 0, cuentasIncompletas: 0, cuentasNoVisibles: 0, pagos: 0, acreditados: 0, duplicados: 0,
     sinRecarga: 0, incidencias: 0, sinMonto: 0, errores: 0 };
 }
 
@@ -79,21 +79,71 @@ async function procesar(deps: DependenciasConciliador, db: pg.Pool, pago: PagoPe
   }
 }
 
+type Cursor = { cooperativa: string; bank: string; token: string | null; version: string | null };
+
+// Una ejecución que perdió la carrera conserva el avance ya confirmado por la otra.
+async function guardarCursor(db: pg.Pool, cursor: Cursor, siguiente: string | null) {
+  const params = [cursor.cooperativa, cursor.bank, siguiente];
+  if (cursor.version === null) {
+    await db.query(`INSERT INTO cursor_conciliacion(cooperativa_id,bank_account_id,next_token)
+      SELECT id,pey_bank_account_id,$3 FROM cooperativa WHERE id=$1 AND pey_bank_account_id=$2
+      ON CONFLICT (cooperativa_id) DO NOTHING`, params);
+  } else {
+    await db.query(`UPDATE cursor_conciliacion c SET bank_account_id=$2,next_token=$3,version=c.version+1
+      FROM cooperativa co WHERE co.id=$1 AND co.pey_bank_account_id=$2 AND c.cooperativa_id=co.id AND c.version=$4`,
+    [...params, cursor.version]);
+  }
+}
+
 /** Concilia una cuenta receptora. Un recorrido incompleto deja la cuenta como incompleta. */
-export async function conciliarCuenta(deps: DependenciasConciliador, bankAccountId: string): Promise<ResumenConciliacion> {
+export async function conciliarCuenta(deps: DependenciasConciliador, bankAccountId: string, cursor?: Cursor): Promise<ResumenConciliacion> {
   const resumen = { ...vacio(), cuentas: 1 };
   let completa = true;
   try {
     const db = deps.db();
-    for await (const pago of recorrerPagosDeCuenta(deps.cliente, bankAccountId, { maxPaginas: deps.maxPaginas })) {
-      resumen.pagos++;
-      const paso = await procesar(deps, db, pago, bankAccountId);
-      if (paso === 'DETENER') {
-        resumen.errores++;
-        completa = false;
-        break;
+    async function procesarLote(opciones: NonNullable<Parameters<typeof recorrerPagosDeCuenta>[2]>, cliente = deps.cliente) {
+      for await (const pago of recorrerPagosDeCuenta(cliente, bankAccountId, opciones)) {
+        resumen.pagos++;
+        const paso = await procesar(deps, db, pago, bankAccountId);
+        if (paso === 'DETENER') {
+          resumen.errores++;
+          completa = false;
+          return;
+        }
+        resumen[paso]++;
       }
-      resumen[paso]++;
+    }
+    // Al reanudar un lote histórico, atender también los pagos de la página más reciente.
+    if (cursor?.token) await procesarLote({ maxPaginas: 1, alCompletarLote: () => {} });
+    let siguiente: string | null | undefined;
+    if (completa) {
+      const cliente = deps.cliente;
+      let primerToken = cursor?.token;
+      // Solo el rechazo del token persistido reinicia el historial. Un error en otra
+      // página mantiene la posición anterior para reproducir toda la parte incompleta.
+      const clienteConCursor = {
+        async pagosDeCuenta(id: string, token?: string) {
+          const esReanudacion = !!primerToken && token === primerToken;
+          primerToken = null;
+          try {
+            return await cliente.pagosDeCuenta(id, token);
+          } catch (error) {
+            if (cursor && esReanudacion && error instanceof ErrorPey && (error.status === 400 || error.status === 404)) {
+              await guardarCursor(db, cursor, null);
+              throw new Error('Cursor rechazado por pey', { cause: error });
+            }
+            throw error;
+          }
+        },
+      };
+      await procesarLote({
+        maxPaginas: deps.maxPaginas, tokenInicial: cursor?.token ?? undefined,
+        alCompletarLote: cursor ? (token) => { siguiente = token; } : undefined,
+      }, clienteConCursor);
+    }
+    if (cursor && siguiente !== undefined && completa && !resumen.errores && !resumen.sinMonto) {
+      await guardarCursor(db, cursor, siguiente);
+      if (siguiente !== null) resumen.cuentasConContinuacion = 1;
     }
   } catch (error) {
     if (error instanceof ErrorPey && error.status === 404 && resumen.pagos === 0) {
@@ -118,11 +168,14 @@ export async function conciliarCuenta(deps: DependenciasConciliador, bankAccount
 
 /** Concilia todas las cooperativas con cuenta registrada en pey, aunque estén inactivas. */
 export async function conciliarCooperativas(deps: DependenciasConciliador): Promise<ResumenConciliacion> {
-  const cuentas = (await deps.db().query<{ bank: string }>(
-    'SELECT pey_bank_account_id AS bank FROM cooperativa WHERE pey_bank_account_id IS NOT NULL ORDER BY id')).rows;
+  const cuentas = (await deps.db().query<Cursor>(
+    `SELECT co.id AS cooperativa,co.pey_bank_account_id AS bank,c.version,
+       CASE WHEN c.bank_account_id=co.pey_bank_account_id THEN c.next_token END AS token
+     FROM cooperativa co LEFT JOIN cursor_conciliacion c ON c.cooperativa_id=co.id
+     WHERE co.pey_bank_account_id IS NOT NULL ORDER BY co.id`)).rows;
   const total = vacio();
-  for (const { bank } of cuentas) {
-    const r = await conciliarCuenta(deps, bank);
+  for (const cursor of cuentas) {
+    const r = await conciliarCuenta(deps, cursor.bank, cursor);
     for (const k of Object.keys(total) as (keyof ResumenConciliacion)[]) if (k !== 'estado') total[k] += r[k];
     if (r.estado === 'PARCIAL') total.estado = 'PARCIAL';
   }
