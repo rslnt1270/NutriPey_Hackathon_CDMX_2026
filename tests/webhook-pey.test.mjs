@@ -11,7 +11,7 @@ import { crearWebhookPey, pesosACentavos } from '../src/server/pey/webhook.ts';
 // #9: webhook pey contra PostgreSQL real. Secreto generado por prueba; ids de pey y datos ficticios.
 const SECRETO = 'whsec_' + randomBytes(24).toString('base64');
 
-async function isolated(fn) {
+async function isolated(fn, antesDeMigracion75) {
   assert.ok(process.env.TEST_DATABASE_URL, 'Configura TEST_DATABASE_URL');
   const url = new URL(process.env.TEST_DATABASE_URL);
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'solo PostgreSQL local');
@@ -24,6 +24,7 @@ async function isolated(fn) {
   try {
     const directory = new URL('../db/migrations/', import.meta.url);
     for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      if (file === '20261208_2250_incidencias_pago.sql' && antesDeMigracion75) await antesDeMigracion75(client);
       await client.query(await readFile(new URL(file, directory), 'utf8'));
     }
     const escuela = randomUUID(), coop = randomUUID(), alumno = randomUUID();
@@ -46,10 +47,10 @@ const contar = async (s, tabla) => Number((await uno(s.client, `SELECT count(*) 
 const saldo = async (s) => Number((await uno(s.client, "SELECT coalesce(sum(saldo_centavos),0) AS s FROM cuenta_ledger WHERE tipo='ANTICIPO_ALUMNO'")).s);
 const evento = async (s, id) => uno(s.client, 'SELECT estado, resultado, intentos, procesado_en IS NOT NULL AS cerrado FROM webhook_evento WHERE webhook_id=$1', [id]);
 
-async function recarga(s, { metodo = 'CODI_QR', monto = 100, tx = null } = {}) {
+async function recarga(s, { metodo = 'CODI_QR', monto = 100, tx = null, qr = 'qr-' + randomUUID() } = {}) {
   return uno(s.client, `INSERT INTO recarga(escuela_id,cooperativa_id,estudiante_id,metodo,monto_centavos,pey_codi_qr_id,pey_transaction_id,expira_en)
     VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '10 minutes') RETURNING id, pey_codi_qr_id AS qr, pey_transaction_id AS tx`,
-  [s.escuela, s.coop, s.alumno, metodo, monto, metodo === 'CODI_QR' ? 'qr-' + randomUUID() : null, tx]);
+  [s.escuela, s.coop, s.alumno, metodo, monto, metodo === 'CODI_QR' ? qr : null, tx]);
 }
 
 /** Campos de docs.pey.mx/docs/webhooks/codi/{qr,pn}; metadata sin CLABE. */
@@ -214,4 +215,157 @@ test('revisión de Codex: literal de amount con más precisión, NUL, CLABE en c
   assert.ok(g.includes('…5678') && g.includes('…9999'), g);
   // Cuerpo firmado que no es JSON: 500 para que pey reenvíe.
   assert.equal((await s.recibir(entrega('no-es-json'))).status, 500);
+}));
+
+test('los pagos firmados malformados quedan en la bandeja, deduplicados por pago o evento', () => isolated(async (s) => {
+  const r = await recarga(s);
+  for (const campos of [{ amount: 0.001 }, { amount: 10_000.01 }, { bankAccountId: null }, { transactionId: null }]) {
+    const cuerpo = pago(r, campos);
+    const id = 'msg_' + randomUUID();
+    const reenvios = await Promise.all(Array.from({ length: 3 }, () => enviar(s, cuerpo, { id })));
+    assert.ok(reenvios.every((x) => x.status === 200 && x.body.resultado === 'INCIDENCIA'));
+    if (cuerpo.transactionId) assert.equal((await enviar(s, cuerpo)).body.resultado, 'INCIDENCIA');
+    assert.deepEqual(await uno(s.client, 'SELECT motivo, pey_transaction_id FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id]),
+      { motivo: 'REVISION_MANUAL', pey_transaction_id: cuerpo.transactionId });
+  }
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 4);
+  assert.equal(await contar(s, 'transaccion'), 0);
+}));
+
+test('webhook y conciliación concurrentes retiran la incidencia una sola vez al acreditar', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const cuerpo = pago(r);
+  const sinRecarga = { ...cuerpo, codiQrId: 'qr-aun-desconocido' };
+  assert.equal((await enviar(s, sinRecarga)).body.resultado, 'SIN_RECARGA');
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 1);
+
+  const conciliacion = () => s.acreditarRecarga({ origen: 'CODI', recargaId: r.id, evidencia: {
+    fuente: 'CONCILIADOR', webhookId: null, peyTransactionId: cuerpo.transactionId, bankAccountId: cuerpo.bankAccountId,
+    montoCentavos: 100, pagadoEn: cuerpo.datePaid, codiQrId: r.qr,
+  } });
+  const [primera, segunda, reenvio] = await Promise.all([conciliacion(), conciliacion(), enviar(s, sinRecarga)]);
+  assert.ok(primera.ok && segunda.ok);
+  assert.equal(primera.transaccionId, segunda.transaccionId);
+  assert.equal(reenvio.status, 200);
+  assert.equal(await contar(s, 'incidencia_pago'), 1);
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 0);
+  assert.equal(await contar(s, 'transaccion'), 1);
+  assert.equal(await contar(s, 'asiento_contable'), 2);
+  assert.equal(await saldo(s), 100);
+}));
+
+test('la migración recupera incidencias procesadas antes del despliegue', () => isolated(async (s) => {
+  assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id, motivo FROM incidencia_pago_pendiente'),
+    { webhook_id: 'msg-historico', pey_transaction_id: null, motivo: 'REVISION_MANUAL' });
+}, async (client) => {
+  await client.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload,estado,resultado,procesado_en)
+    VALUES ('msg-historico','codi.qr.payment_received','{}','PROCESADO','INCIDENCIA',now())`);
+}));
+
+const conciliar = (s, r, peyTransactionId, montoCentavos = 100) => s.acreditarRecarga({ origen: 'CODI', recargaId: r.id, evidencia: {
+  fuente: 'CONCILIADOR', webhookId: null, peyTransactionId, bankAccountId: 'ba-ficticia', montoCentavos,
+  pagadoEn: Math.floor(Date.now() / 1000), codiQrId: r.qr } });
+
+test('un evento nuevo recibido después de acreditar conserva evidencia fuera de la bandeja', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const tx = 'tx-' + randomUUID();
+  assert.equal((await conciliar(s, r, tx)).ok, true);
+  const id = 'msg_' + randomUUID();
+  assert.equal((await enviar(s, pago(r, { transactionId: tx, amount: 0.001 }), { id })).body.resultado, 'INCIDENCIA');
+  assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id FROM incidencia_pago WHERE webhook_id=$1', [id]),
+    { webhook_id: id, pey_transaction_id: tx });
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 0);
+  assert.equal(await contar(s, 'acreditacion_recarga'), 1);
+  assert.equal(await saldo(s), 100);
+}));
+
+test('pago sin transactionId sigue en la bandeja y se marca cuando su recarga se acredita', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const malformado = pago(r, { transactionId: null });
+  const id = 'msg_' + randomUUID();
+  assert.equal((await enviar(s, malformado, { id })).body.resultado, 'INCIDENCIA');
+  const marca = async () => (await uno(s.client,
+    'SELECT recarga_ya_acreditada AS v FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id])).v;
+  assert.equal(await marca(), false);
+
+  const tx = 'tx-' + randomUUID();
+  const res = await Promise.all([...Array.from({ length: 3 }, () => conciliar(s, r, tx)),
+    ...Array.from({ length: 3 }, () => enviar(s, malformado, { id }))]);
+  assert.equal(new Set(res.slice(0, 3).map((x) => x.ok && x.transaccionId)).size, 1);
+  assert.ok(res.slice(3).every((x) => x.status === 200 && x.body.resultado === 'INCIDENCIA'));
+  assert.equal(await contar(s, 'incidencia_pago'), 1);
+  assert.equal(await marca(), true, 'visible pero marcada: puede ser otro pago');
+  assert.equal(await contar(s, 'transaccion'), 1);
+  assert.equal(await saldo(s), 100);
+}));
+
+test('recarga_ya_acreditada es NULL cuando no se puede determinar la recarga', () => isolated(async (s) => {
+  const r = await recarga(s, { qr: '7' });
+  const casos = [{ transactionId: null, codiQrId: null }, { transactionId: null, codiQrId: 'qr-desconocido' }, { transactionId: null, codiQrId: 7 }];
+  for (const campos of casos) {
+    const id = 'msg_' + randomUUID();
+    assert.equal((await enviar(s, pago(r, campos), { id })).body.resultado, 'INCIDENCIA');
+    assert.equal((await uno(s.client, 'SELECT recarga_ya_acreditada AS v FROM incidencia_pago_pendiente WHERE webhook_id=$1', [id])).v, null);
+  }
+  await conciliar(s, r, 'tx-' + randomUUID());
+  assert.equal(await contar(s, 'incidencia_pago_pendiente WHERE recarga_ya_acreditada IS NULL'), 3, 'acreditar no los convierte en true');
+}));
+
+test('un evento malformado no bloquea la incidencia del ledger con la causa real, en ningún orden', () => isolated(async (s) => {
+  // Primero el evento malformado y luego el conciliador con un monto distinto.
+  const r = await recarga(s);
+  const malformado = pago(r, { amount: 0.001 });
+  const id = 'msg_' + randomUUID();
+  await Promise.all(Array.from({ length: 3 }, () => enviar(s, malformado, { id })));
+  const conciliaciones = await Promise.all([...Array.from({ length: 3 }, () => conciliar(s, r, malformado.transactionId, 200)),
+    enviar(s, malformado, { id }), enviar(s, malformado)]);
+  assert.ok(conciliaciones.slice(0, 3).every((x) => !x.ok && x.motivo === 'MONTO_DISTINTO'));
+  assert.equal(await contar(s, 'incidencia_pago'), 2, 'evidencia del evento y del ledger, inmutables');
+  assert.deepEqual(await uno(s.client, `SELECT motivo, recarga_id, monto_centavos::int AS monto, pagado_en IS NOT NULL AS fecha,
+    webhook_id FROM incidencia_pago_pendiente`), { motivo: 'MONTO_DISTINTO', recarga_id: r.id, monto: 200, fecha: true, webhook_id: null });
+
+  // Orden inverso: el ledger ya registró el pago y el trigger no agrega otra fila.
+  const r2 = await recarga(s);
+  const otro = pago(r2, { amount: 0.001 });
+  await Promise.all(Array.from({ length: 3 }, () => conciliar(s, r2, otro.transactionId, 200)));
+  const id2 = 'msg_' + randomUUID();
+  await Promise.all(Array.from({ length: 3 }, () => enviar(s, otro, { id: id2 })));
+  assert.equal(Number((await uno(s.client, 'SELECT count(*) AS n FROM incidencia_pago WHERE pey_transaction_id=$1',
+    [otro.transactionId])).n), 1);
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 2);
+  assert.equal(await contar(s, 'transaccion'), 0);
+}));
+
+test('con los grants de roles.sql, la app cierra en INCIDENCIA y el trigger registra una sola fila', () => isolated(async (s) => {
+  const roles = await readFile(new URL('../infrastructure/postgres/roles.sql', import.meta.url), 'utf8');
+  const grants = Object.fromEntries([...roles.matchAll(/\('(\w+)', '([^']+)'\)/g)].map((m) => [m[1], m[2]]));
+  const schema = (await uno(s.client, 'SELECT current_schema() AS s')).s;
+  const rol = 'app_' + randomUUID().replaceAll('-', '');
+  await s.client.query(`CREATE ROLE ${rol} NOLOGIN NOINHERIT; GRANT USAGE ON SCHEMA ${schema} TO ${rol}`);
+  try {
+    for (const tabla of ['webhook_evento', 'incidencia_pago']) {
+      await s.client.query(`GRANT ${grants[tabla]} ON ${schema}.${tabla} TO ${rol}`);
+    }
+    await s.client.query(`INSERT INTO webhook_evento(webhook_id,tipo,payload) VALUES ('msg-rol','codi.qr.payment_received','{}')`);
+    const comoApp = async (sql) => {
+      const c = await s.pool.connect();
+      try {
+        await c.query(`SET ROLE ${rol}`);
+        return await c.query(sql).then(() => 'ok', (e) => e.code);
+      } finally {
+        await c.query('RESET ROLE');
+        c.release();
+      }
+    };
+    const cerrar = `UPDATE webhook_evento SET estado='PROCESADO', resultado='INCIDENCIA', intentos=intentos+1, procesado_en=now()
+      WHERE webhook_id='msg-rol' AND estado='PENDIENTE'`;
+    assert.deepEqual(await Promise.all(Array.from({ length: 3 }, () => comoApp(cerrar))), ['ok', 'ok', 'ok']);
+    assert.equal(await comoApp("INSERT INTO incidencia_pago(webhook_id,fuente,motivo) VALUES ('msg-rol','WEBHOOK','REVISION_MANUAL')"), '42501');
+    assert.equal(await comoApp('SELECT registrar_incidencia_webhook(e) FROM webhook_evento e'), '42501');
+    assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id, motivo FROM incidencia_pago'),
+      { webhook_id: 'msg-rol', pey_transaction_id: null, motivo: 'REVISION_MANUAL' });
+    assert.equal(await contar(s, 'incidencia_pago'), 1);
+  } finally {
+    await s.client.query(`DROP OWNED BY ${rol}; DROP ROLE ${rol}`);
+  }
 }));

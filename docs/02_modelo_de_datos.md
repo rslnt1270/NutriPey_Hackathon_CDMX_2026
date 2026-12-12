@@ -320,3 +320,38 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 - Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
 - Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
 - `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.
+
+### Revisión de pagos CoDi pendientes
+
+El operador consulta `incidencia_pago_pendiente` con su acceso administrativo a la base.
+La vista incluye los pagos rechazados y los eventos de pago firmados que llegaron
+con datos incompletos. Cuando pey omite el identificador del pago, la incidencia
+conserva el `webhook_id` y queda pendiente de investigación. Los reenvíos del mismo
+evento mantienen una sola fila. Los eventos con identificador de pago válido se
+deduplican por ese identificador.
+
+La deduplicación por pago va separada por origen: las filas de eventos malformados
+(`webhook_id` presente) no ocupan el lugar de la incidencia del ledger. Si el ledger
+registra después el mismo pago, por ejemplo con `MONTO_DISTINTO`, su fila trae recarga,
+monto, fecha y motivo real, y reemplaza en la vista a la fila del evento. Si el ledger
+lo registró antes, el evento malformado no agrega fila.
+
+La columna `recarga_ya_acreditada` indica si la recarga de la incidencia ya tiene
+acreditación. Para un evento sin `transactionId`, la recarga sale del `codiQrId` del
+payload. Esa fila sigue visible porque puede ser un pago distinto, pero el operador no
+debe acreditar esa recarga otra vez: debe comparar con pey y, si es otro pago, reembolsarlo.
+La columna tiene tres valores: `true` (la recarga ya tiene acreditación, lo que no
+significa que este pago esté resuelto), `false` (la recarga existe y no tiene
+acreditación) y `NULL` (no se puede determinar la recarga: evento de pago PN, sin
+`codiQrId` o con un QR desconocido). `NULL` nunca se interpreta como "no acreditada":
+se verifica en pey antes de acreditar o reembolsar a mano.
+
+**Despliegue de #75:** la migración y el código de `recargas.ts` son incompatibles con
+sus versiones anteriores en ambas direcciones (42P10 y 42703). Se aplican en el mismo
+paso, con el webhook detenido o aceptando que pey reintente; después se revisan los
+`webhook_evento` en `PENDIENTE` y se vuelve a ejecutar `infrastructure/postgres/roles.sql`.
+
+Cuando se acredita un pago previamente sin recarga o con un evento malformado,
+la confirmación retira esa incidencia de la vista. La tabla `incidencia_pago`
+conserva la evidencia histórica inmutable. Las demás discrepancias, por ejemplo
+un pago asociado a una recarga distinta, siguen visibles para revisión.
