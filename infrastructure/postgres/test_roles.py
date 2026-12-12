@@ -128,6 +128,23 @@ class Roles(unittest.TestCase):
                 p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
                 self.assertIn('42501', p.stderr)
 
+    def test_regla_tutor_79_solo_lectura_app(self):
+        if self.sql("SELECT to_regclass('public.regla_tutor') IS NULL").stdout.strip() == 't':
+            self.skipTest('requiere migración de #79')
+        e, c, a = (f'00000000-0000-0000-0000-0000000007{n}' for n in (91, 92, 93))
+        self.sql(f"""
+          INSERT INTO escuela(id,cct_clave,nombre) VALUES ('{e}','SIMULADA79','Simulada');
+          INSERT INTO estudiante(id,escuela_id,matricula,nombre) VALUES ('{a}','{e}','SIMULADA79','Simulado');
+          INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ('{a}',2500);""")
+        self.assertEqual(self.sql(f"SELECT tope_diario_centavos FROM regla_tutor WHERE estudiante_id='{a}'", 'nutripey_app').stdout.strip(), '2500')
+        for attack in [f"INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ('{a}',1)",
+                       f"UPDATE regla_tutor SET tope_diario_centavos=NULL WHERE estudiante_id='{a}'",
+                       'DELETE FROM regla_tutor', 'TRUNCATE regla_tutor']:
+            with self.subTest(sql=attack):
+                p = self.sql('\\set VERBOSITY sqlstate\n' + attack, 'nutripey_app', ok=False)
+                self.assertIn('42501', p.stderr)
+        self.assertEqual(self.sql(f"SELECT tope_diario_centavos FROM regla_tutor WHERE estudiante_id='{a}'").stdout.strip(), '2500')
+
     def test_movimiento_con_rol_app(self):
         if not self.ledger:
             self.skipTest('requiere migración #57 para movimientos')

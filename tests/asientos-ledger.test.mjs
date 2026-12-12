@@ -1,3 +1,4 @@
+import { insertarDetalleCompra } from './fixtures/detalle-compra.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -61,6 +62,7 @@ async function mover(db, m) {
     }
     await db.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
       VALUES ($1,$2,$3,'DEBITO',$5),($1,$2,$4,'CREDITO',$5)`, [t.id, cooperativa, debito, credito, monto]);
+    if (tipo === 'COMPRA') await insertarDetalleCompra(db, t.id, cooperativa, monto);
     await db.query('COMMIT');
     return { ok: true, id: t.id };
   } catch (error) { await db.query('ROLLBACK'); throw error; }

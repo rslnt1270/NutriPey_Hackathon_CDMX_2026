@@ -220,6 +220,14 @@ erDiagram
     }
 ```
 
+**`REGLA_TUTOR` por partes.** #79 crea la tabla solo con `estudiante_id` y `tope_diario_centavos`; Campus agrega `alergenos_prohibidos_cifrado`, `categorias_bloqueadas` y `updated_at` en su propia migración. Significado del tope:
+
+- Sin fila para el alumno, o `tope_diario_centavos IS NULL`: sin tope diario.
+- `0`: bloquea toda compra.
+- Un valor positivo: máximo de centavos que el alumno puede gastar en el día.
+
+`nutripey_app` tiene `SELECT` sobre la tabla completa y ningún permiso de escritura. Cuando llegue `alergenos_prohibidos_cifrado`, revisar ese `SELECT` de tabla completa, porque la app podría leer el dato sensible sin un permiso nuevo.
+
 ---
 
 ## 2. Contabilidad
@@ -320,3 +328,27 @@ Todavía no hay asientos, transacciones, reconstrucción ni protección frente a
 - Ninguna de las tres tablas se borra. La app no escribe `created_at` ni cambia identidades (permisos por columna en `infrastructure/postgres/roles.sql`).
 - Para #7 y siguientes: al autorizar dentro de la transacción del dinero, leer el operador o el vínculo con `FOR SHARE`, no `FOR KEY SHARE` ni sin bloqueo. Revocar y dar de baja toman `FOR NO KEY UPDATE`, que no choca con `FOR KEY SHARE`; con `FOR SHARE` una baja simultánea espera o se ve. El vínculo no lleva cooperativa: unir con `estudiante` y `cooperativa` para comprobar el ámbito.
 - `revocado_en` usa `clock_timestamp()` acotado por `created_at`: el instante real, aunque la transacción empezara antes del alta del vínculo.
+
+## 8. Lectura de saldo (#7)
+
+`saldo` (`src/server/ledger/saldo.ts`) autoriza con el vínculo o el operador bloqueados `FOR SHARE`, unidos con `estudiante` y `cooperativa` para comprobar el ámbito. CAJERO y ADMIN activos leen. Saldo, gasto de hoy y tope salen de una sola sentencia. `gastadoHoyCentavos` suma las compras del día en `America/Mexico_City` que no tienen reverso, así que anular una compra de ayer no amplía el tope de hoy. Si el alumno todavía no tiene cuenta de anticipo, el saldo es 0; si su cuenta es de otra cooperativa, la respuesta es 403. Sin fila en `regla_tutor`, el tope es nulo.
+
+## 9. Credencial, producto y detalle de venta (#10)
+
+`20261210_1210_credencial_producto_venta.sql` crea lo mínimo que lee y escribe `cobrar`. La crea Pagos, como #66; #14 y #17 construyen la pantalla de alta de credenciales y el catálogo encima, sin volver a crear las tablas; los permisos de escritura del catálogo llegan con #17.
+
+- `CREDENCIAL.token_hash` es `bytea` de 32 bytes y único; el token crudo no se guarda. Hoy es `sha256(tokenCredencial)` (contrato del ledger); si se adopta HMAC-SHA256 con pepper también son 32 bytes y el esquema no cambia. Por ahora solo se admiten `NFC_NTAG21X` y `QR`: `NFC_NTAG424` (llave SDM y contador) llega con el verificador de `src/lib/nfc/`, para que ningún cobro omita una verificación que aún no existe.
+- **Qué es el token.** El UID del chip es un identificador, no autenticación: se lee sin secreto y se copia a un tag "mágico". El UID nunca se usa como token. En cada pulsera se escribe por NDEF un token aleatorio de 128 bits o más (CSPRNG, codificado en base64url) y la BD guarda su hash. Un NTAG21x es un token al portador y se puede clonar: el bloqueo de escritura por PWD/AUTH0 impide reescribir la pulsera, no leer ni copiar su NDEF. Mitigaciones: foto del alumno en el POS, tope diario, PIN para montos altos y suspensión inmediata. La vía para autenticación real es NTAG 424 DNA (SUN/SDM).
+- `uid_hash` es opcional y sirve solo para inventario y diagnóstico ("¿qué pulsera es esta?"). No es secreto y `cobrar` nunca lo usa: busca por `token_hash`. Debe diferir de `token_hash` y es único entre credenciales que no están en `BAJA`, así que un chip dado de baja puede reutilizarse con un token nuevo.
+- **Ciclo de vida** (trigger `credencial_proteger`): `INVENTARIO→ACTIVA`, `ACTIVA↔SUSPENDIDA` e `INVENTARIO/ACTIVA/SUSPENDIDA→BAJA`. `BAJA` es terminal; una pulsera en `INVENTARIO` sin alumno también puede pasar a `BAJA`. El alta nace en `INVENTARIO` (sin alumno) o `ACTIVA` (con alumno). `tipo`, `token_hash` y `uid_hash` no cambian nunca; `estudiante_id` solo se fija al vincular (`INVENTARIO→ACTIVA`) y después no cambia. Reasignar es dar de baja la credencial vieja y dar de alta otra. `vinculada_en`, `revocada_en` (al pasar a `BAJA`) y `created_at` los fija la BD. Un índice único parcial permite una sola credencial `ACTIVA` por alumno. No se borran filas.
+- `PRODUCTO.precio_centavos` va de 1 a 1,000,000 (sin precio 0 en el MVP). Sellos, leyendas, alérgenos y categoría son listas cerradas; con sellos o leyendas no es publicable.
+- El detalle de una compra nueva se registra íntegro en la misma transacción PostgreSQL que sus asientos. El identificador de transacción de 64 bits se fija al insertar la compra. Al confirmar, la suma de las partidas debe coincidir con el monto. Las compras históricas anteriores a la migración se conservan sin añadirles partidas.
+- `CONSENTIMIENTO` y las columnas de reglas de `REGLA_TUTOR` (alérgenos y categorías) siguen pendientes de Campus.
+
+## 10. Cobro (#10, entrega 1)
+
+Los tipos de la frontera con Campus (`EvaluadorReglas`, `DatosReglas`, `ResultadoReglas`) viven en `src/server/ledger/reglas.ts`. `crearCobrar({ db, evaluador })` en `src/server/ledger/cobrar.ts` (PR #90) sigue el orden de reglas.md §3. La intención se da de alta en su propia transacción corta; la del dinero autoriza al operador (`FOR SHARE`), bloquea la intención, resuelve la credencial por `token_hash`, bloquea anticipo e `INGRESO_VENTAS` en orden ascendente de id y lee catálogo, regla y gasto del día en una sola sentencia. Un rechazo sale con `ROLLBACK` y se audita en otra transacción.
+
+- **Un solo reloj (#86):** el gasto del día de `cobrar` corta con `now()`, el inicio de la transacción, que es el mismo instante que pone `transaccion.created_at` a la compra (el rol de la app no escribe `created_at`). Validar y fechar nunca caen en días distintos. Como los cobros del mismo alumno se serializan con el bloqueo del anticipo, una compra confirmada antes con fecha del día siguiente también se cuenta: a medianoche el error es conservador. `saldo` sigue con `statement_timestamp()` porque solo lee.
+- Si el anticipo del alumno es de otra cooperativa de la escuela, el cobro es `CREDENCIAL_INVALIDA`.
+- Sin `CONSENTIMIENTO` ni columnas de reglas en `REGLA_TUTOR`, el evaluador recibe alérgenos y categorías vacíos y `consentimientoSaludVigente: false`; `fotoUrl` siempre es nulo.

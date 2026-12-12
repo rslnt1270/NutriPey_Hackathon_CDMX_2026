@@ -98,3 +98,17 @@ test('revocar desde una transacción iniciada antes del vínculo no falla (now()
     await otra.end();
   }
 }));
+
+test('tope diario por alumno: opcional, único, entero seguro y no negativo', () => isolated(async ({ client, alumno }) => {
+  const registrar = (id, tope) => client.query('INSERT INTO regla_tutor VALUES ($1,$2)', [id, tope]);
+  assert.equal(await codigo(registrar(randomUUID(), 100)), '23503');
+  assert.equal(await codigo(registrar(alumno, -1)), '23514');
+  assert.equal(await codigo(registrar(alumno, '9007199254740992')), '23514');
+  assert.equal(await codigo(registrar(alumno, '1.5')), '22P02');
+  await registrar(alumno, null);
+  assert.equal(await codigo(registrar(alumno, 1)), '23505');
+  for (const tope of ['0', '9007199254740991']) {
+    const fila = await uno(client, 'UPDATE regla_tutor SET tope_diario_centavos=$2 WHERE estudiante_id=$1 RETURNING tope_diario_centavos', [alumno, tope]);
+    assert.equal(fila.tope_diario_centavos, tope);
+  }
+}));

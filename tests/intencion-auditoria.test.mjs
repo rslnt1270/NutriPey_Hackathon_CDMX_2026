@@ -1,3 +1,4 @@
+import { insertarDetalleCompra } from './fixtures/detalle-compra.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -58,6 +59,7 @@ async function cobrarConIntencion(db, s, intentoId, monto, llave) {
       VALUES ($1,$2,$3,'COMPRA',$4,$5) RETURNING id`, [s.escuela, s.coop, s.alumno, llave, monto])).rows[0].id;
     await db.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
       VALUES ($1,$2,$3,'DEBITO',$5),($1,$2,$4,'CREDITO',$5)`, [t, s.coop, s.c.anticipo, s.c.ingreso, monto]);
+    await insertarDetalleCompra(db, t, s.coop, monto);
     await db.query(`UPDATE intento_operacion SET estado='CONFIRMADA', evaluaciones=evaluaciones+1, resultado=$2, transaccion_id=$3
       WHERE id=$1`, [intentoId, { ok: true, transaccionId: t }, t]);
     await db.query('COMMIT');
