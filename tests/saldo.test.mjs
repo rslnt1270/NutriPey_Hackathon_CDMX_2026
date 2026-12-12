@@ -88,7 +88,7 @@ function conPausa(pool, trasAutorizar) {
       const c = await pool.connect();
       let n = 0;
       return {
-        query: async (...args) => { const r = await c.query(...args); if (++n === 2) await trasAutorizar(); return r; },
+        query: async (...args) => { const r = await c.query(...args); if (++n === 2) await trasAutorizar(c.processID); return r; },
         release: (error) => c.release(error),
       };
     },
@@ -226,19 +226,28 @@ test('concurrencia: una lectura que espera a una revocación en curso no devuelv
 
     // Y al revés: una lectura que ya tomó el vínculo con FOR SHARE hace esperar a la revocación.
     const v2 = (await s.uno('INSERT INTO tutor_estudiante(tutor_id,estudiante_id) VALUES ($1,$2) RETURNING id', [s.tutor, s.alumno])).id;
-    let soltar;
-    const autorizada = new Promise((listo) => {
-      lectura = crearSaldo(conPausa(s.pool, () => { listo(); return new Promise((r) => { soltar = r; }); }))
-        .saldo({ actor: { tipo: 'TUTOR', tutorId: s.tutor }, cooperativaId: s.coop, estudianteId: s.alumno });
-    });
-    await autorizada; // la lectura ya pasó la autorización y retiene el bloqueo
-    const revocacion = revoca.query('UPDATE tutor_estudiante SET revocado_en=now() WHERE id=$1', [v2]);
-    let revocada = false;
-    revocacion.then(() => { revocada = true; }, () => { revocada = true; });
-    await esperar(300);
-    assert.equal(revocada, false, 'la revocación espera a la lectura en curso');
-    soltar();
-    assert.equal((await lectura).saldoCentavos, 100, 'la lectura autorizada termina con su saldo');
+    const autorizada = Promise.withResolvers();
+    const continuar = Promise.withResolvers();
+    lectura = crearSaldo(conPausa(s.pool, (pid) => {
+      autorizada.resolve(pid);
+      return continuar.promise;
+    })).saldo({ actor: { tipo: 'TUTOR', tutorId: s.tutor }, cooperativaId: s.coop, estudianteId: s.alumno });
+    let revocacion;
+    try {
+      const lector = await Promise.race([autorizada.promise, lectura.then(() => assert.fail('faltó la pausa'))]);
+      revocacion = revoca.query('UPDATE tutor_estudiante SET revocado_en=now() WHERE id=$1', [v2]);
+      const limite = Date.now() + 2000;
+      for (;;) {
+        const { espera } = await s.uno('SELECT $1::int = ANY(pg_blocking_pids($2)) AS espera', [lector, revoca.processID]);
+        if (espera) break;
+        assert.ok(Date.now() < limite, 'PostgreSQL debe identificar a la lectura como bloqueadora');
+        await esperar(10);
+      }
+    } finally {
+      continuar.resolve();
+      await Promise.allSettled([lectura, revocacion]);
+    }
+    assert.equal((await lectura).saldoCentavos, 100);
     await revocacion;
     assert.equal(await rechazo(comoTutor(s)), 'ErrorNoAutorizado', 'después de revocar, nunca más saldo');
   } finally {
