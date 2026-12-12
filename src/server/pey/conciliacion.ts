@@ -31,7 +31,11 @@ export class ErrorPaginacion extends Error {
  */
 export type PagoPey = { transaccion: TransaccionPey; montoCentavos: number | null };
 
-type Opciones = { maxPaginas?: number };
+type Opciones = {
+  maxPaginas?: number;
+  tokenInicial?: string;
+  alCompletarLote?: (siguiente: string | null) => void;
+};
 type ObtenerPagina = (nextToken?: string) => Promise<PaginaPey>;
 const SOLO_PAID: Estados = ['PAID'];
 const PENDING_O_PAID: Estados = ['PENDING', 'PAID'];
@@ -78,13 +82,17 @@ export async function* recorrerPaginas(obtener: ObtenerPagina, estados: Estados,
   const maxPaginas = opciones.maxPaginas ?? MAX_PAGINAS;
   if (!Number.isSafeInteger(maxPaginas) || maxPaginas < 1) throw new RangeError('maxPaginas inválido');
   const vistos = new Set<string>();
-  let token: string | undefined;
+  let token = opciones.tokenInicial;
+  if (token !== undefined) vistos.add(token);
   for (let paginas = 1; ; paginas++) {
     const { items, nextToken } = validarPagina(await obtener(token), estados);
     for (const transaccion of items) yield { transaccion, montoCentavos: montoEnCentavos(transaccion) };
-    if (nextToken === null) return;
-    if (paginas >= maxPaginas) throw new ErrorPaginacion(maxPaginas, 'TOPE');
-    if (vistos.has(nextToken)) throw new ErrorPaginacion(paginas, 'TOKEN_REPETIDO');
+    if (nextToken !== null && vistos.has(nextToken)) throw new ErrorPaginacion(paginas, 'TOKEN_REPETIDO');
+    if (nextToken === null || paginas >= maxPaginas) {
+      if (nextToken !== null && !opciones.alCompletarLote) throw new ErrorPaginacion(maxPaginas, 'TOPE');
+      opciones.alCompletarLote?.(nextToken);
+      return;
+    }
     vistos.add(nextToken);
     token = nextToken;
   }
