@@ -1,6 +1,6 @@
 # Matriz de entrega — 12 de diciembre de 2026 (#27)
 
-**Corte:** 11 de diciembre de 2026, con `main` en `ba2719a`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
+**Corte:** 12 de diciembre de 2026, con `main` en `ba2719a`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
 
 **Estados**
 
@@ -16,7 +16,7 @@
 
 | Req. | Qué pide | Estado | Dónde | Falta para la entrega |
 | :--- | :--- | :--- | :--- | :--- |
-| RF-01 | Recarga CoDi por QR | ✅ backend · 🟡 🧪 pantalla | #74 (#8) · fuente simulada #83 · pantalla #95 (#14) | La pantalla usa una fuente simulada (`NUTRIPEY_MODO_DEMO=1`) porque todavía no hay sesión de tutor. Muestra el QR como texto: la imagen escaneable necesita una dependencia (PR compartido). No hay monto personalizado. |
+| RF-01 | Recarga CoDi por QR | ✅ backend · 🟡 🧪 pantalla | #74 (#8) · fuente simulada #83 · pantalla #95 (#14) | La pantalla usa una fuente simulada (`NUTRIPEY_MODO_DEMO=1`) porque todavía no hay sesión de tutor. El #110 genera la imagen en el dispositivo usando #98. Una captura móvil del flujo simulado se decodificó al texto original. #101 corrige la lectura de saldo posterior a la acreditación. No hay monto personalizado. |
 | RF-02 | Recarga CoDi por push | ⛔ | #24 | Sin PR. |
 | RF-03 | Webhook verificado | ✅ | #73 (#9) | — |
 | RF-04 | Acreditación única | ✅ | #70, #72, #73 | — |
@@ -45,15 +45,15 @@
 
 | Req. | Qué pide | Estado | Evidencia o falta |
 | :--- | :--- | :--- | :--- |
-| RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | ⛔ sin medir | Requiere el flujo de caja. El evaluador solo mide 0.07 ms p95 (#85). |
-| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. ⛔ Sin evidencia citada: el rechazo de un timestamp fuera de la tolerancia de 5 minutos y la respuesta 2xx en menos de 2 s. |
+| RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | 🟡 servidor local | #104 registra 3.000 cobros sintéticos con 20 concurrentes, sin errores. p95 del ledger entre 133,7 y 141,6 ms. Falta medir el recorrido desde el dispositivo con sesión real. |
+| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. El #121 comprueba dos entregas fuera de la ventana (±305 s), HTTP 401 y cero efectos en PostgreSQL. Pendiente medir la respuesta HTTP 2xx en el entorno de integración. |
 | RNF-03 | Partida doble, centavos enteros, asientos inmutables | ✅ | #57 y las pruebas `asientos-ledger`. |
 | RNF-04 | Datos de menores | 🟡 | Cifrado de alérgenos en #85; token NDEF sin datos personales en #89. |
 | RNF-05 | Disponibilidad y efectivo como respaldo | ⛔ | Depende de RF-08. |
 | RNF-06 | Trazabilidad | 🟡 | Auditoría de rechazos (#60) y operador en `cobrar` (#90). |
-| RNF-07 | Pruebas pey solo de un centavo | 🟡 | ✅ El cliente envía un centavo (prueba 45 de #74, con pey simulado). ⛔ Falta documentar una ejecución real con pey por un centavo, sin datos de menores en la evidencia. |
+| RNF-07 | Pruebas pey solo de un centavo | 🟡 | ✅ El cliente envía un centavo (prueba 45 de #74, con pey simulado). El [issue #5](https://github.com/rslnt1270/NutriPey_Hackathon_CDMX_2026/issues/5#issuecomment-7499261861) registra un QR real de $0.01 pagado. Falta correlacionar un pago con su evento y una sola acreditación en el ledger de integración. |
 | RNF-08 | Reproducibilidad (Docker, healthcheck) | 🟡 | #71 (#30). El despliegue AWS (#11) sigue abierto. |
-| RNF-09 | Respaldo y restauración ensayada | ⛔ | #23. |
+| RNF-09 | Respaldo y restauración ensayada | 🟡 | #122 restauró una base sintética con pg_restore y verificó cuentas, transacciones, asientos y permisos. Pendiente recuperación desde copia fuera del host y medición de RPO/RTO en AWS (#23). |
 | RNF-10 | Métricas sin datos personales | ⛔ | #23. |
 | RNF-11 | Costo e IAM | 🟡 | #82, en borrador. |
 | RNF-12 | Escalabilidad medida | ⛔ | #23. |
@@ -76,7 +76,7 @@
 | Flujo real completo ejecutado | ⛔ Depende de `cobrar` (#10) y de la sesión del tutor y la caja. |
 | Video de respaldo | ⛔ |
 | URL HTTPS | 🟡 Entorno de integración (#30, #71). Falta confirmar la URL de la entrega. |
-| Repositorio público | ⛔ Por confirmar. |
+| Repositorio público | ✅ GitHub reporta visibilidad PUBLIC para [NutriPey](https://github.com/rslnt1270/NutriPey_Hackathon_CDMX_2026). |
 | Demo NFC o alternativa | ⛔ |
 | Reporte agregado | ⛔ |
 | Reglas y hora de entrega confirmadas | ⛔ El formulario del kickoff no las define. |
@@ -89,7 +89,7 @@
 4. **No hay sesión de tutor ni de cajero.** Las pantallas solo pueden mostrarse con la fuente simulada.
 
 **Propuesta de recorte:**
-- **Código fusionado con pruebas:** creación de la recarga QR, webhook verificado y acreditación única (✅). Para presentarlos como flujo real falta documentar una ejecución con pey por un centavo (RNF-07).
+- **Código fusionado con pruebas:** creación de la recarga QR, webhook verificado y acreditación única (✅). El pago de un centavo consta en #5. Para presentar el flujo completo falta verificar su acreditación por webhook y la lectura autorizada de saldo (RNF-07).
 - **No es real todavía:** el saldo que ve el tutor. `saldo` autorizado (#77) tiene cambios solicitados y no hay sesión de tutor. El saldo contable interno sí está en `main`, pero solo se consulta desde las pruebas.
 - **El cobro:** se presenta con sus pruebas si la cadena #89 → #94 se fusiona a tiempo.
 - **Las pantallas:** se muestran rotuladas como simuladas.
