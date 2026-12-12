@@ -47,10 +47,10 @@ const contar = async (s, tabla) => Number((await uno(s.client, `SELECT count(*) 
 const saldo = async (s) => Number((await uno(s.client, "SELECT coalesce(sum(saldo_centavos),0) AS s FROM cuenta_ledger WHERE tipo='ANTICIPO_ALUMNO'")).s);
 const evento = async (s, id) => uno(s.client, 'SELECT estado, resultado, intentos, procesado_en IS NOT NULL AS cerrado FROM webhook_evento WHERE webhook_id=$1', [id]);
 
-async function recarga(s, { metodo = 'CODI_QR', monto = 100, tx = null } = {}) {
+async function recarga(s, { metodo = 'CODI_QR', monto = 100, tx = null, qr = 'qr-' + randomUUID() } = {}) {
   return uno(s.client, `INSERT INTO recarga(escuela_id,cooperativa_id,estudiante_id,metodo,monto_centavos,pey_codi_qr_id,pey_transaction_id,expira_en)
     VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '10 minutes') RETURNING id, pey_codi_qr_id AS qr, pey_transaction_id AS tx`,
-  [s.escuela, s.coop, s.alumno, metodo, monto, metodo === 'CODI_QR' ? 'qr-' + randomUUID() : null, tx]);
+  [s.escuela, s.coop, s.alumno, metodo, monto, metodo === 'CODI_QR' ? qr : null, tx]);
 }
 
 /** Campos de docs.pey.mx/docs/webhooks/codi/{qr,pn}; metadata sin CLABE. */
@@ -266,6 +266,19 @@ const conciliar = (s, r, peyTransactionId, montoCentavos = 100) => s.acreditarRe
   fuente: 'CONCILIADOR', webhookId: null, peyTransactionId, bankAccountId: 'ba-ficticia', montoCentavos,
   pagadoEn: Math.floor(Date.now() / 1000), codiQrId: r.qr } });
 
+test('un evento nuevo recibido después de acreditar conserva evidencia fuera de la bandeja', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const tx = 'tx-' + randomUUID();
+  assert.equal((await conciliar(s, r, tx)).ok, true);
+  const id = 'msg_' + randomUUID();
+  assert.equal((await enviar(s, pago(r, { transactionId: tx, amount: 0.001 }), { id })).body.resultado, 'INCIDENCIA');
+  assert.deepEqual(await uno(s.client, 'SELECT webhook_id, pey_transaction_id FROM incidencia_pago WHERE webhook_id=$1', [id]),
+    { webhook_id: id, pey_transaction_id: tx });
+  assert.equal(await contar(s, 'incidencia_pago_pendiente'), 0);
+  assert.equal(await contar(s, 'acreditacion_recarga'), 1);
+  assert.equal(await saldo(s), 100);
+}));
+
 test('pago sin transactionId sigue en la bandeja y se marca cuando su recarga se acredita', () => isolated(async (s) => {
   const r = await recarga(s);
   const malformado = pago(r, { transactionId: null });
@@ -287,7 +300,7 @@ test('pago sin transactionId sigue en la bandeja y se marca cuando su recarga se
 }));
 
 test('recarga_ya_acreditada es NULL cuando no se puede determinar la recarga', () => isolated(async (s) => {
-  const r = await recarga(s);
+  const r = await recarga(s, { qr: '7' });
   const casos = [{ transactionId: null, codiQrId: null }, { transactionId: null, codiQrId: 'qr-desconocido' }, { transactionId: null, codiQrId: 7 }];
   for (const campos of casos) {
     const id = 'msg_' + randomUUID();

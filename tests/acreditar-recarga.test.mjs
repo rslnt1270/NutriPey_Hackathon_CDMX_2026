@@ -155,6 +155,17 @@ test('C2: vigencia por datePaid en segundos; EXPIRADA se recupera; tarde, ausent
     'cada fecha inválida o fuera de rango deja incidencia, no un 503 eterno');
 }));
 
+test('dos escritores concurrentes de una incidencia preservan una sola evidencia', () => isolated(async (s) => {
+  const r = await recarga(s);
+  const ev = evidencia(r, { montoCentavos: 200 });
+  const resultados = await Promise.all([
+    codi(s, r, ev), codi(s, r, { ...ev, fuente: 'CONCILIADOR', webhookId: null }),
+  ]);
+  for (const resultado of resultados) assert.deepEqual(resultado, { ok: false, motivo: 'MONTO_DISTINTO' });
+  assert.equal(await contar(s, 'incidencia_pago'), 1);
+  assert.equal(await contar(s, 'transaccion'), 0);
+}));
+
 test('recarga inexistente: solo incidencia sin recarga', () => isolated(async (s) => {
   const fantasma = { id: randomUUID(), qr: 'qr-x', expira: Math.floor(Date.now() / 1000) + 600 };
   assert.deepEqual(await codi(s, fantasma, evidencia(fantasma)), { ok: false, motivo: 'RECARGA_NO_ENCONTRADA' });

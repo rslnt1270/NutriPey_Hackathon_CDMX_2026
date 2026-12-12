@@ -67,7 +67,9 @@ FROM incidencia_pago i
 -- NULL = no se puede saber (evento PN, sin codiQrId o QR desconocido): nunca se lee como "no acreditada".
 LEFT JOIN LATERAL (SELECT coalesce(i.recarga_id, (
     SELECT r.id FROM webhook_evento w JOIN recarga r ON r.pey_codi_qr_id = w.payload->>'codiQrId'
-    WHERE w.webhook_id = i.webhook_id AND w.tipo = 'codi.qr.payment_received')) AS recarga_id) x ON true
+    WHERE w.webhook_id = i.webhook_id AND w.tipo = 'codi.qr.payment_received'
+      AND jsonb_typeof(w.payload->'codiQrId') = 'string'
+      AND length(w.payload->>'codiQrId') BETWEEN 1 AND 200)) AS recarga_id) x ON true
 WHERE NOT (
     (i.motivo = 'RECARGA_NO_ENCONTRADA' OR i.webhook_id IS NOT NULL)
     AND EXISTS (SELECT FROM acreditacion_recarga a WHERE a.pey_transaction_id = i.pey_transaction_id)

@@ -71,8 +71,7 @@ export function crearRecargas(db: pg.Pool) {
       // Incidencia deduplicada por pago: repetir la evidencia no la borra ni la reabre.
       const incidencia = (motivo: MotivoRechazoRecarga, recargaId: string | null) => c.query(
         `INSERT INTO incidencia_pago(pey_transaction_id,recarga_id,fuente,motivo,bank_account_id,monto_centavos,pagado_en)
-         VALUES ($1,$2,$3,$4,$5,$6, to_timestamp($7))
-         ON CONFLICT (pey_transaction_id) WHERE webhook_id IS NULL DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6, to_timestamp($7)) ON CONFLICT DO NOTHING`,
         [e.peyTransactionId, recargaId, e.fuente, motivo, e.bankAccountId, e.montoCentavos, pagadoEn]);
 
       const r = (await c.query<Recarga>(
