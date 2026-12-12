@@ -1,3 +1,4 @@
+import { insertarDetalleCompra } from './fixtures/detalle-compra.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -69,6 +70,7 @@ async function compra(s, monto, { creadaEn = null, reversoEn = undefined } = {})
       VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8::timestamptz, now())) RETURNING id`, [s.escuela, s.coop, s.alumno, tipo, origen, randomUUID(), monto, creada]);
     await s.client.query(`INSERT INTO asiento_contable(transaccion_id,cooperativa_id,cuenta_ledger_id,tipo_asiento,monto_centavos)
       VALUES ($1,$2,$3,'DEBITO',$5), ($1,$2,$4,'CREDITO',$5)`, [t.id, s.coop, debito, credito, monto]);
+    if (tipo === 'COMPRA') await insertarDetalleCompra(s.client, t.id, s.coop, monto);
     await s.client.query('COMMIT');
     return t.id;
   };
