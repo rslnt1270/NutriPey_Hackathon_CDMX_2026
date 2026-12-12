@@ -166,7 +166,7 @@ function anular(input: {
 - La ventana es fija de **120 s** desde `created_at` del cobro, medida con el reloj de la BD (RF-13). Configurarla por cooperativa queda fuera del MVP.
 - Una transacción de otra cooperativa responde `NO_ENCONTRADA`, para no revelar que existe.
 - `YA_ANULADA` lo garantiza un índice único parcial sobre `transaccion_origen_id` donde `tipo = 'REVERSO'`.
-- El reverso resta del gasto del día, así que libera tope diario.
+- El reverso devuelve el saldo al confirmarse y libera el gasto imputado al día de la compra original en America/Mexico_City. Por ejemplo, anular a las 00:01 una compra de las 23:59 del día anterior deja intacto el gasto del nuevo día. El historial registra el reverso a la hora en que ocurrió.
 
 ### `acreditarRecarga`
 
@@ -253,10 +253,12 @@ Es de solo lectura. La identidad procede de la sesión autenticada, nunca del cu
 type ActorLectura = { tipo: "TUTOR"; tutorId: string } | { tipo: "OPERADOR"; operadorId: string };
 function saldo(input: { actor: ActorLectura; cooperativaId: string; estudianteId: string }): Promise<{
   saldoCentavos: Centavos;
-  gastadoHoyCentavos: Centavos;      // compras menos reversos del día CDMX
+  gastadoHoyCentavos: Centavos;      // suma de compras del día CDMX que siguen sin reverso
   topeDiarioCentavos: Centavos | null;
 }>;
 ```
+
+La lectura de saldo determina el día al empezar la sentencia que obtiene saldo y gasto, después de autorizar al actor. Al cobrar, la evaluación del tope y el registro de la compra usan el mismo instante de la base de datos, incluso si la espera por un bloqueo cruza la medianoche.
 
 ### `historial` (PWA de padres)
 
