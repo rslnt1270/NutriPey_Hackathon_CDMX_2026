@@ -147,8 +147,10 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
     if (!al.activo) return rechazo({ ok: false, motivo: 'ALUMNO_INACTIVO' });
 
     // 4. Anticipo e ingreso bloqueados en orden ascendente de id. El ingreso nace en cero si falta.
+    await c.query(LIMITE_SENTENCIA);
     await c.query(`INSERT INTO cuenta_ledger(escuela_id,cooperativa_id,tipo) VALUES ($1,$2,'INGRESO_VENTAS') ON CONFLICT DO NOTHING`,
       [op.escuela_id, e.cooperativaId]);
+    await c.query("SET LOCAL statement_timeout = 0"); // La espera del bloqueo usa el límite de transacción.
     const cuentas = (await c.query<{ id: string; tipo: string; cooperativa_id: string; saldo_centavos: string }>(
       `SELECT id, tipo, cooperativa_id, saldo_centavos FROM cuenta_ledger
         WHERE cooperativa_id = $2 AND ((tipo = 'ANTICIPO_ALUMNO' AND estudiante_id = $1) OR tipo = 'INGRESO_VENTAS')
@@ -182,9 +184,8 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
     try {
       // Copia de la salida: un getter o Proxy no puede dar un valor a verificar y otro al cobrar.
       r = structuredClone(evaluador(congelada(datos), congelada({ items: e.items })));
-    } catch (causa) {
-      // Sin el mensaje original: podría traer alérgenos (reglas.md §4). Solo el tipo de error.
-      throw new ErrorInterno('El evaluador de reglas falló', { cause: { name: (causa as Error | null)?.name ?? typeof causa } });
+    } catch {
+      throw new ErrorInterno('El evaluador de reglas falló');
     }
     verificar(r, e.items, datos);
     if (!r.ok) {
@@ -228,9 +229,11 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
   }
 
   /** ledger.md §1 paso 4 y §4: otra transacción; CONFIRMADA es absorbente. */
-  async function registrarRechazo(c: pg.PoolClient, e: Entrada, intentoId: string, r: Rechazo): Promise<ResultadoCobro> {
+  async function registrarRechazo(c: pg.PoolClient, e: Entrada, intentoId: string, r: Rechazo): Promise<ResultadoCobro | null> {
     await c.query(LIMITE_TRANSACCION);
+    const autorizado = (await c.query(SQL_OPERADOR, [e.operadorId, e.cooperativaId])).rowCount === 1;
     const intento = (await c.query('SELECT estado, resultado FROM intento_operacion WHERE id = $1 FOR UPDATE', [intentoId])).rows[0];
+    await c.query(LIMITE_SENTENCIA);
     const nuevo = await c.query(`INSERT INTO auditoria_rechazo(intento_id,cooperativa_id,escuela_id,estudiante_id,motivo,reglas,productos,ocurrido_en)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (intento_id, motivo) DO NOTHING RETURNING id`,
       [intentoId, e.cooperativaId, r.escuelaId, r.estudianteId, r.respuesta.motivo, r.reglas, r.productos, r.instante]);
@@ -241,10 +244,10 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
         ON CONFLICT (cooperativa_id, fecha_cdmx, alergeno) DO UPDATE SET n = conteo_bloqueo.n + 1`,
       [e.cooperativaId, r.instante, r.alergenos]);
     }
-    if (intento.estado === 'CONFIRMADA') return intento.resultado;
+    if (intento.estado === 'CONFIRMADA') return autorizado ? intento.resultado : null;
     await c.query(`UPDATE intento_operacion SET estado = 'RECHAZADA', evaluaciones = evaluaciones + 1, ultimo_motivo = $2
       WHERE id = $1`, [intentoId, r.respuesta.motivo]);
-    return r.respuesta;
+    return autorizado ? r.respuesta : null;
   }
 
   async function cobrar(input: EntradaCobro): Promise<ResultadoCobro> {
@@ -253,6 +256,7 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
     const intentoId = await enTransaccion(db, async (c) => {
       await c.query(LIMITE_TRANSACCION);
       if ((await c.query(SQL_OPERADOR, [e.operadorId, e.cooperativaId])).rowCount !== 1) throw new ErrorNoAutorizado();
+      await c.query(LIMITE_SENTENCIA);
       await c.query(`INSERT INTO intento_operacion(cooperativa_id,operacion,llave,hash_entrada) VALUES ($1,'COBRAR',$2,$3)
         ON CONFLICT DO NOTHING`, [e.cooperativaId, e.llave, e.hashEntrada]);
       const i = (await c.query<{ id: string; hash_entrada: Buffer }>(`SELECT id, hash_entrada FROM intento_operacion
@@ -267,13 +271,16 @@ export function crearCobrar({ db, evaluador, antesDeAuditar }: { db: pg.Pool; ev
       if (!(error instanceof RechazoCobro)) throw error;
       r = error.rechazo;
     }
+    let resultado: ResultadoCobro | null;
     try {
       await antesDeAuditar?.();
-      return await enTransaccion(db, (c) => registrarRechazo(c, e, intentoId, r));
-    } catch (causa) {
+      resultado = await enTransaccion(db, (c) => registrarRechazo(c, e, intentoId, r));
+    } catch {
       // La auditoría alimenta RF-18 y el historial: sin ella el rechazo no se confirma (ledger.md §4.5).
-      throw new ErrorReintentable(undefined, { cause: causa });
+      throw new ErrorReintentable();
     }
+    if (resultado === null) throw new ErrorNoAutorizado();
+    return resultado;
   }
   return { cobrar };
 }

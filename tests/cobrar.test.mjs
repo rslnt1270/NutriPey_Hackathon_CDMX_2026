@@ -211,8 +211,14 @@ test('cooperativa hermana de la escuela: el anticipo es de otra cooperativa y el
   const hermana = (await s.uno("INSERT INTO cooperativa(escuela_id,nombre,tipo_titular) VALUES ($1,'B','PERSON') RETURNING id", [s.escuela])).id;
   const op = (await s.uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'Caja B','CAJERO') RETURNING id", [hermana])).id;
   const p = (await s.uno("INSERT INTO producto(cooperativa_id,nombre,precio_centavos,categoria,publicable) VALUES ($1,'Agua',100,'BEBIDA',true) RETURNING id", [hermana])).id;
-  const r = await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op, cooperativaId: hermana }));
-  assert.deepEqual(r, { ok: false, motivo: 'CREDENCIAL_INVALIDA' });
+  for (const activo of [true, false]) {
+    await s.client.query('UPDATE estudiante SET activo=$1 WHERE id=$2', [activo, s.alumno]);
+    await s.client.query("BEGIN; SELECT id FROM cuenta_ledger WHERE tipo='ANTICIPO_ALUMNO' FOR UPDATE");
+    try {
+      const r = await s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op, cooperativaId: hermana }));
+      assert.deepEqual(r, { ok: false, motivo: 'CREDENCIAL_INVALIDA' });
+    } finally { await s.client.query('ROLLBACK'); }
+  }
   assert.equal(await s.saldo(), 1000);
   await assert.rejects(s.ledger().cobrar(s.venta([{ productoId: p, cantidad: 1 }], { operadorId: op })), ErrorNoAutorizado);
 }));
@@ -235,8 +241,8 @@ test('B1: el evaluador recibe una copia congelada; un precio o un tope cambiados
       enumerable: true, get: () => (++lecturas <= 3 ? l.precioUnitarioCentavos : 1) }));
     return { ...base, lineas };
   };
-  await s.ledger(tramposo).cobrar(s.venta([{ productoId: p, cantidad: 1 }])).catch(() => null);
-  const secreto = () => { throw new Error('alergia: cacahuate'); };
+  assert.equal((await s.ledger(tramposo).cobrar(s.venta([{ productoId: p, cantidad: 1 }]))).motivo, 'TOPE_DIARIO');
+  const secreto = () => { throw Object.assign(new Error('alergia: cacahuate'), { name: 'cacahuate' }); };
   const error = await s.ledger(secreto).cobrar(s.venta([{ productoId: p, cantidad: 1 }])).catch((x) => x);
   assert.ok(error instanceof ErrorInterno && !JSON.stringify([error.message, error.cause]).includes('cacahuate'));
   assert.equal(await s.contar('transaccion WHERE tipo = \'COMPRA\''), 0);
@@ -327,21 +333,82 @@ test('dos cooperativas con la misma llave no colisionan', () => isolated(async (
   assert.equal(await s.contar('intento_operacion'), 2);
 }));
 
-test('arquitectura (reglas.md §4): la frontera de reglas no importa pg, el pool ni valores del ledger', async () => {
-  const { readFile: leer, readdir: listar } = await import('node:fs/promises');
+test('arquitectura de reglas, catálogo y POS (contrato §§4 y 6)', async () => {
+  const { default: ts } = await import('typescript');
+  const { posix: ruta } = await import('node:path');
   const raiz = new URL('../', import.meta.url);
-  const archivos = ['src/server/ledger/reglas.ts'];
-  for (const dir of ['src/server/reglas/', 'src/server/catalogo/', 'app/(pos)/']) {
-    const lista = await listar(new URL(dir, raiz), { recursive: true }).catch(() => []);
-    archivos.push(...lista.filter((f) => /\.(ts|tsx|mjs|js)$/.test(f)).map((f) => dir + f));
-  }
-  for (const archivo of archivos) {
-    const codigo = await leer(new URL(archivo, raiz), 'utf8');
-    for (const [, tipo, origen] of codigo.matchAll(/import\s+(type\s+)?[^'"]*?from\s+['"]([^'"]+)['"]/g)) {
-      assert.ok(!/^pg($|\/)|server\/db|\/db\.ts$/.test(origen), `${archivo} importa ${origen}`);
-      if (/ledger\//.test(origen) || (archivo.startsWith('src/server/ledger/') && origen.startsWith('./'))) {
-        assert.ok(tipo, `${archivo} importa valores de ${origen}`);
+  for (const carpeta of ['app', 'src']) {
+    for (const entrada of await readdir(new URL(carpeta, raiz), { recursive: true })) {
+      if (!/\.[cm]?[jt]sx?$/.test(entrada)) continue;
+      const archivo = carpeta + '/' + entrada;
+      const fuente = ts.createSourceFile(archivo, await readFile(new URL(archivo, raiz), 'utf8'), ts.ScriptTarget.Latest, true);
+      const restringido = /^(src\/server\/(reglas|catalogo)\/|src\/server\/ledger\/reglas\.ts$|app\/\(pos\)\/)/.test(archivo);
+      function visitar(nodo) {
+        if (archivo === 'src/server/reglas/evaluador.ts') {
+          assert.ok(!nodo.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), archivo + ': función asíncrona');
+        }
+        const estatico = ts.isImportDeclaration(nodo) || ts.isExportDeclaration(nodo);
+        const dinamico = ts.isCallExpression(nodo) && (nodo.expression.kind === ts.SyntaxKind.ImportKeyword
+          || (ts.isIdentifier(nodo.expression) && nodo.expression.text === 'require'));
+        const literal = estatico ? nodo.moduleSpecifier : dinamico ? nodo.arguments[0] : undefined;
+        if (literal && ts.isStringLiteralLike(literal)) {
+          const origen = literal.text;
+          const destino = origen.startsWith('.') ? ruta.join(ruta.dirname(archivo), origen) : origen.replace(/^@\//, '');
+          assert.ok(!/^src\/server\/reglas\/fixtures(?:\.|$)/.test(destino), archivo + ': fixture fuera de pruebas');
+          if (restringido) {
+            const soloTipos = nodo.isTypeOnly || nodo.importClause?.isTypeOnly;
+            assert.ok(!/^(pg|src\/server\/db)(?:[./]|$)/.test(destino), archivo + ': ' + origen);
+            assert.ok(soloTipos || !/^src\/server\/ledger(?:[./]|$)/.test(destino), archivo + ': ' + origen);
+          }
+        }
+        ts.forEachChild(nodo, visitar);
       }
+      visitar(fuente);
     }
   }
 });
+
+test('A5: operador revocado conserva el hecho histórico y recibe 403', () => isolated(async (s) => {
+  const cajaB = (await s.uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'Caja B','CAJERO') RETURNING id", [s.coop])).id;
+  const k = s.venta([{ productoId: await s.producto(100), cantidad: 1 }]);
+  const a = crearCobrar({ db: s.pool, evaluador: evaluadorFijo, antesDeAuditar: async () => {
+    await s.client.query('UPDATE operador SET activo=false WHERE id=$1', [s.operador]);
+    await s.recargar(500);
+    assert.equal((await s.ledger().cobrar({ ...k, operadorId: cajaB })).ok, true);
+  } });
+  await assert.rejects(a.cobrar(k), ErrorNoAutorizado);
+  assert.equal(await s.contar('auditoria_rechazo'), 1);
+  assert.equal(await s.saldo(), 400);
+}));
+
+test('RF-18: el fallo posterior al conteo revierte y los reintentos paralelos cuentan una vez', () => isolated(async (s) => {
+  const p = await s.producto(100);
+  const k = s.venta([{ productoId: p, cantidad: 1 }]);
+  const cobro = s.ledger(() => ({ ok: false, motivo: 'PRODUCTO_BLOQUEADO', productos: [p],
+    reglas: ['ALERGENO'], alergenosParaConteo: ['lacteos'] }));
+  await s.client.query(`CREATE FUNCTION falla_final() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'lacteos'; END $$;
+    CREATE TRIGGER falla_final BEFORE UPDATE ON intento_operacion FOR EACH ROW EXECUTE FUNCTION falla_final()`);
+  await assert.rejects(cobro.cobrar(k), (e) => e instanceof ErrorReintentable && e.cause === undefined);
+  assert.equal(await s.contar('auditoria_rechazo'), 0);
+  assert.equal(await s.contar('conteo_bloqueo'), 0);
+  await s.client.query('DROP TRIGGER falla_final ON intento_operacion');
+  const rechazos = await Promise.all(Array.from({ length: 5 }, () => cobro.cobrar(k)));
+  assert.ok(rechazos.every((r) => r.motivo === 'PRODUCTO_BLOQUEADO'));
+  assert.equal(await s.contar('auditoria_rechazo'), 1);
+  assert.deepEqual(await s.uno('SELECT sum(n)::int AS total FROM conteo_bloqueo'), { total: 1 });
+}));
+
+test('transaction_timeout entre sentencias descarta la conexión concreta', () => isolated(async (s) => {
+  const { enTransaccion } = await import('../src/server/ledger/db.ts');
+  let anterior;
+  await assert.rejects(enTransaccion(s.pool, async (c) => {
+    anterior = c.processID;
+    const caida = new Promise((resolver) => c.once('error', resolver));
+    await c.query("SET LOCAL transaction_timeout='60ms'");
+    await caida;
+    await c.query('SELECT 1');
+  }), ErrorReintentable);
+  const siguiente = await s.pool.query('SELECT pg_backend_pid() AS pid');
+  assert.notEqual(siguiente.rows[0].pid, anterior);
+}));

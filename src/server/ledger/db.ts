@@ -59,7 +59,8 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
     let roto = false;
     // transaction_timeout termina la sesión mientras el cliente está prestado: sin este listener el
     // 'error' del socket sería una excepción no atrapada. La consulta en curso ya falla por su lado.
-    const alCaer = () => { roto = true; };
+    let errorConexion: Error | undefined;
+    const alCaer = (error: Error) => { roto = true; errorConexion ??= error; };
     cliente.on?.('error', alCaer); // opcional: los dobles de prueba envuelven solo query y release
     try {
       await cliente.query('BEGIN');
@@ -67,10 +68,13 @@ export async function enTransaccion<T>(db: pg.Pool, fn: (c: pg.PoolClient) => Pr
       enCommit = true;
       await cliente.query('COMMIT');
       return resultado;
-    } catch (error) {
+    } catch (capturado) {
+      const error = errorConexion ?? capturado;
       const code = codigoSql(error);
+      const terminada = errorConexion !== undefined || code === '25P04';
+      roto ||= terminada;
       roto ||= code === undefined && !esDelLedger(error);
-      if (!enCommit) await cliente.query('ROLLBACK').catch(() => { roto = true; });
+      if (!enCommit && !terminada) await cliente.query('ROLLBACK').catch(() => { roto = true; });
       if (esDelLedger(error)) throw error;
       if (!enCommit && code && (REINTENTO_SEGURO.has(code) || code === '23505')) {
         if (intento < MAX_INTENTOS) continue;
