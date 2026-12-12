@@ -8,6 +8,7 @@ import {
   centavosDeBd, type Centavos,
 } from './index.ts';
 import type { DatosReglas, EvaluadorReglas, ItemVenta, ResultadoReglas } from './reglas.ts';
+import { SQL_OPERADOR, uuid } from './operador.ts';
 import { sqlGastadoHoy } from './saldo.ts';
 
 export type MotivoRechazoCobro = 'CREDENCIAL_INVALIDA' | 'ALUMNO_INACTIVO' | 'PRODUCTO_NO_DISPONIBLE' | 'PRODUCTO_BLOQUEADO'
@@ -18,14 +19,8 @@ export type ResultadoCobro =
   | { ok: false; motivo: MotivoRechazoCobro; productosARetirar?: string[]; saldoCentavos?: Centavos; disponibleHoyCentavos?: Centavos };
 export type EntradaCobro = { idempotencyKey: string; operadorId: string; cooperativaId: string; tokenCredencial: string; items: ItemVenta[] };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENTANA_ANULACION_MS = 120_000;
 const sha256 = (texto: string) => createHash('sha256').update(texto).digest();
-
-function uuid(valor: unknown, campo: string): string {
-  if (typeof valor !== 'string' || !UUID.test(valor)) throw new ErrorEntrada(campo);
-  return valor.toLowerCase();
-}
 
 /** Formato y cantidades antes de la transacción (ledger.md §1); los precios se leen dentro. */
 function validar(input: EntradaCobro) {
@@ -48,11 +43,6 @@ function validar(input: EntradaCobro) {
   return { llave, operadorId, cooperativaId, tokenHash, items, hashEntrada: sha256(canonica) };
 }
 type Entrada = ReturnType<typeof validar>;
-
-// Operador activo de la cooperativa. FOR SHARE: una baja simultánea espera o se ve (docs/02 §7).
-const SQL_OPERADOR = `
-  SELECT co.escuela_id, now() AS instante FROM operador o JOIN cooperativa co ON co.id = o.cooperativa_id
-   WHERE o.id = $1 AND o.cooperativa_id = $2 AND o.activo AND o.rol IN ('CAJERO', 'ADMIN') FOR SHARE OF o`;
 
 /**
  * Un rechazo de negocio sale de la transacción como excepción para que enTransaccion haga ROLLBACK

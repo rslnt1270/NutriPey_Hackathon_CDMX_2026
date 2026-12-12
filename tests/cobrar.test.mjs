@@ -412,3 +412,49 @@ test('transaction_timeout entre sentencias descarta la conexión concreta', () =
   const siguiente = await s.pool.query('SELECT pg_backend_pid() AS pid');
   assert.notEqual(siguiente.rows[0].pid, anterior);
 }));
+
+test('RF-13: la misma llave concurrente devuelve el mismo reverso, restaura saldo y libera el tope', () => isolated(async (s) => {
+  const { crearAnular } = await import('../src/server/ledger/anular.ts');
+  const reversos = crearAnular(s.pool);
+  await s.recargar(500);
+  await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,100)', [s.alumno]);
+  const venta = s.venta([{ productoId: await s.producto(100), cantidad: 1 }]);
+  const compra = await s.ledger().cobrar(venta);
+  assert.equal((await s.ledger().cobrar({ ...venta, idempotencyKey: randomUUID() })).motivo, 'TOPE_DIARIO');
+  const entrada = { operadorId: s.operador, cooperativaId: s.coop, idempotencyKey: randomUUID(), transaccionId: compra.transaccionId };
+  const resultados = await Promise.all(Array.from({ length: 3 }, () => reversos.anular(entrada)));
+  assert.equal(resultados[0].ok, true);
+  assert.equal(resultados[0].saldoCentavos, 500);
+  for (const r of resultados) assert.deepEqual(r, resultados[0]);
+  assert.equal(await s.contar("transaccion WHERE tipo='REVERSO'"), 1);
+  assert.equal(await s.contar("detalle_venta"), 1);
+  assert.equal((await s.ledger().cobrar({ ...venta, idempotencyKey: randomUUID() })).ok, true);
+  assert.deepEqual(await reversos.anular(entrada), resultados[0], 'reproduce saldo original');
+  await assert.rejects(reversos.anular({ ...entrada, transaccionId: randomUUID() }), ErrorIdempotencia);
+  assert.deepEqual(await reversos.anular({ ...entrada, idempotencyKey: randomUUID() }), { ok: false, motivo: 'YA_ANULADA' });
+  await s.client.query('UPDATE operador SET activo=false WHERE id=$1', [s.operador]);
+  await assert.rejects(reversos.anular(entrada), ErrorNoAutorizado);
+}));
+
+test('RF-13: ventana vencida, compra ajena y competencia entre llaves distintas', () => isolated(async (s) => {
+  const { anular } = (await import('../src/server/ledger/anular.ts')).crearAnular(s.pool);
+  await s.recargar(500);
+  const venta = s.venta([{ productoId: await s.producto(100), cantidad: 1 }]);
+  const entrada = (id) => ({ operadorId: s.operador, cooperativaId: s.coop, idempotencyKey: randomUUID(), transaccionId: id });
+  const compra = await s.ledger().cobrar(venta);
+  const e = entrada(compra.transaccionId);
+  const hermana = (await s.uno("INSERT INTO cooperativa(escuela_id,nombre,tipo_titular) VALUES ($1,'B','PERSON') RETURNING id", [s.escuela])).id;
+  const op = (await s.uno("INSERT INTO operador(cooperativa_id,nombre,rol) VALUES ($1,'B','CAJERO') RETURNING id", [hermana])).id;
+  assert.deepEqual(await anular({ ...e, cooperativaId: hermana, operadorId: op }), { ok: false, motivo: 'NO_ENCONTRADA' });
+  await s.client.query('ALTER TABLE transaccion DISABLE TRIGGER transaccion_inmutable');
+  await s.client.query("UPDATE transaccion SET created_at=now() - interval '121 seconds' WHERE id=$1", [compra.transaccionId]);
+  await s.client.query('ALTER TABLE transaccion ENABLE TRIGGER transaccion_inmutable');
+  assert.deepEqual(await anular(e), { ok: false, motivo: 'FUERA_DE_VENTANA' });
+  assert.deepEqual(await anular(entrada(randomUUID())), { ok: false, motivo: 'NO_ENCONTRADA' });
+  assert.equal(await s.contar("transaccion WHERE tipo='REVERSO'"), 0);
+  const otra = await s.ledger().cobrar({ ...venta, idempotencyKey: randomUUID() });
+  const rs = await Promise.all(Array.from({ length: 4 }, () => anular(entrada(otra.transaccionId))));
+  assert.equal(rs.filter((r) => r.ok).length, 1);
+  assert.equal(rs.filter((r) => r.motivo === 'YA_ANULADA').length, 3);
+  assert.equal(await s.saldo(), 400);
+}));
