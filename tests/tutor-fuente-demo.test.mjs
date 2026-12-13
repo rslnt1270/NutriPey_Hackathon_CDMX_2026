@@ -55,10 +55,10 @@ test('recarga vencida no se puede pagar', async () => {
   const f = crearFuenteDemo(r.ahora);
   const [a] = await f.alumnos();
   const qr = await f.crearRecargaQr({ ...a, montoCentavos: 5_000 });
-  let t = 0; // reloj que avanza 1 ms en cada lectura; el pago se intenta 1 ms antes del vencimiento
-  const borde = crearFuenteDemo(() => t++), q = await borde.crearRecargaQr({ ...a, montoCentavos: 5_000 }); t = Date.parse(q.expiraEn) - 1;
-  assert.ok(Date.parse((await borde.simularPago({ recargaId: q.recargaId })).pagadaEn) < Date.parse(q.expiraEn), 'pago en el borde, con fecha válida');
-  r.avanzar(VIGENCIA_QR_DEMO_MS);
+  let t = 0; // reloj que avanza 1 ms por lectura; pago en el instante exacto del vencimiento (contrato §3: pagadoEn <= expira_en)
+  const borde = crearFuenteDemo(() => t++), q = await borde.crearRecargaQr({ ...a, montoCentavos: 5_000 }); t = Date.parse(q.expiraEn);
+  assert.equal((await borde.simularPago({ recargaId: q.recargaId })).pagadaEn, q.expiraEn, 'se acepta y se registra en ese mismo instante');
+  r.avanzar(VIGENCIA_QR_DEMO_MS + 1); // 1 ms después del vencimiento ya no
   assert.equal((await f.consultarRecarga({ recargaId: qr.recargaId })).estado, 'EXPIRADA');
   await assert.rejects(f.simularPago({ recargaId: qr.recargaId }), ErrorEntrada);
 });
