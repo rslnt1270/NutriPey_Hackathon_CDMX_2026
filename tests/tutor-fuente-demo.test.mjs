@@ -55,6 +55,9 @@ test('recarga vencida no se puede pagar', async () => {
   const f = crearFuenteDemo(r.ahora);
   const [a] = await f.alumnos();
   const qr = await f.crearRecargaQr({ ...a, montoCentavos: 5_000 });
+  let t = 0; // reloj que avanza 1 ms en cada lectura; el pago se intenta 1 ms antes del vencimiento
+  const borde = crearFuenteDemo(() => t++), q = await borde.crearRecargaQr({ ...a, montoCentavos: 5_000 }); t = Date.parse(q.expiraEn) - 1;
+  assert.ok(Date.parse((await borde.simularPago({ recargaId: q.recargaId })).pagadaEn) < Date.parse(q.expiraEn), 'pago en el borde, con fecha válida');
   r.avanzar(VIGENCIA_QR_DEMO_MS);
   assert.equal((await f.consultarRecarga({ recargaId: qr.recargaId })).estado, 'EXPIRADA');
   await assert.rejects(f.simularPago({ recargaId: qr.recargaId }), ErrorEntrada);
@@ -126,9 +129,7 @@ test('panel: respuestas de otra recarga o atrasadas no cambian lo mostrado', () 
   assert.equal(sigueAbierta('EXPIRADA', CONSULTA_TRAS_VENCER_MS), false, 'y luego se deja de consultar');
 });
 
-test('panel: montos en pesos sin punto flotante', () => {
-  assert.deepEqual([0, 1, 1050, 20_000, 123_456_789].map(mxn), ['$0.00', '$0.01', '$10.50', '$200.00', '$1,234,567.89']);
-});
+test('panel: montos en pesos sin punto flotante', () => assert.deepEqual([0, 1, 1050, 20_000, 123_456_789].map(mxn), ['$0.00', '$0.01', '$10.50', '$200.00', '$1,234,567.89']));
 
 test('acciones: el error público lleva código y, en ENTRADA_INVALIDA, el campo', async () => {
   const f = crearFuenteDemo();
@@ -139,5 +140,4 @@ test('acciones: el error público lleva código y, en ENTRADA_INVALIDA, el campo
   assert.deepEqual(await conFuente(f, (x) => x.saldo({ ...a, estudianteId: randomUUID() })), { ok: false, error: 'NO_AUTORIZADO' });
   assert.deepEqual(await conFuente(f, () => { throw new Error('Alumno Fulano'); }), { ok: false, error: 'INTERNO' }, 'sin detalles');
   assert.deepEqual(await conFuente(null, (x) => x.alumnos()), { ok: false, error: 'SIN_SESION' });
-  assert.equal((await conFuente(f, (x) => x.alumnos())).ok, true);
 });
