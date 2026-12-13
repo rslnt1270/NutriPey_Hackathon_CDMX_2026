@@ -1,11 +1,12 @@
 'use client';
 // Pantalla del tutor (#14): saldo del alumno y recarga CoDi QR.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
-import type { AlumnoTutor, SaldoAlumno } from '../_datos/fuente.ts';
+import type { AlumnoTutor } from '../_datos/fuente.ts';
 import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago, type Resultado } from './acciones.ts';
 import { MONTOS_CENTAVOS, MONTO_INICIAL, errorDefinitivo, sigueVigente } from './decisiones.ts';
 import { aplicarConsulta, mxn, sigueAbierta } from './estado.ts';
+import { actualizarLecturaSaldo, lecturaInicial } from './lectura-saldo.ts';
 
 const CONSULTA_MS = 3_000;
 
@@ -33,8 +34,8 @@ export function PanelTutor() {
   const [alumnos, setAlumnos] = useState<AlumnoTutor[] | null>(null);
   const [simulada, setSimulada] = useState(false);
   const [alumno, setAlumno] = useState<AlumnoTutor | null>(null);
-  const [saldo, setSaldo] = useState<SaldoAlumno | null>(null);
-  const [errorSaldo, setErrorSaldo] = useState<string | null>(null);
+  const [lectura, actualizarSaldo] = useReducer(actualizarLecturaSaldo, lecturaInicial);
+  const siguienteLectura = useRef(0);
   const [monto, setMonto] = useState<number>(MONTO_INICIAL);
   const [qr, setQr] = useState<string | null>(null);
   const [recarga, setRecarga] = useState<ConsultaRecarga | null>(null);
@@ -50,15 +51,15 @@ export function PanelTutor() {
   const actual = () => ({ alumno: vigente.current, recarga: recargaVigente.current });
 
   async function refrescarSaldo(a: AlumnoTutor) {
-    setErrorSaldo(null);
+    const id = ++siguienteLectura.current;
+    actualizarSaldo({ tipo: 'inicio', id });
     const r = await seguro(() => leerSaldo({ cooperativaId: a.cooperativaId, estudianteId: a.estudianteId }));
-    if (vigente.current !== a.estudianteId) return;
-    if (r.ok) setSaldo(r.valor); else setErrorSaldo(mensaje(r.error));
+    actualizarSaldo({ tipo: 'fin', id, resultado: r });
   }
 
   function elegir(a: AlumnoTutor) {
     vigente.current = a.estudianteId; recargaVigente.current = null;
-    setAlumno(a); setSaldo(null); setQr(null); setRecarga(null); setError(null); setFalla(null);
+    setAlumno(a); setQr(null); setRecarga(null); setError(null); setFalla(null);
     void refrescarSaldo(a);
   }
 
@@ -155,13 +156,13 @@ export function PanelTutor() {
 
       <section aria-label="Saldo" style={{ margin: '16px 0' }}>
         <h2>Saldo</h2>
-        {saldo ? (
+        {lectura.estado === 'disponible' ? (
           <>
-            <p style={{ fontSize: '2rem', margin: 0 }}><strong data-testid="saldo">{mxn(saldo.saldoCentavos)}</strong></p>
-            <p>Gastado hoy: {mxn(saldo.gastadoHoyCentavos)}{saldo.topeDiarioCentavos !== null && <> de {mxn(saldo.topeDiarioCentavos)} (tope diario)</>}</p>
+            <p style={{ fontSize: '2rem', margin: 0 }}><strong data-testid="saldo">{mxn(lectura.saldo.saldoCentavos)}</strong></p>
+            <p>Gastado hoy: {mxn(lectura.saldo.gastadoHoyCentavos)}{lectura.saldo.topeDiarioCentavos !== null && <> de {mxn(lectura.saldo.topeDiarioCentavos)} (tope diario)</>}</p>
           </>
-        ) : errorSaldo ? (
-          <p role="alert">{errorSaldo} <button type="button" onClick={() => refrescarSaldo(alumno)}>Reintentar</button></p>
+        ) : lectura.estado === 'error' ? (
+          <p role="alert">{mensaje(lectura.codigo)} <button type="button" onClick={() => refrescarSaldo(alumno)}>Reintentar</button></p>
         ) : <p>Cargando…</p>}
       </section>
 
