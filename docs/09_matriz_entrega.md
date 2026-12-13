@@ -1,6 +1,6 @@
-# Matriz de entrega — 12 de diciembre de 2026 (#27)
+# Matriz de entrega para el 15 de diciembre de 2026 (#27)
 
-**Corte:** 12 de diciembre de 2026, con `main` en `ba2719a`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
+**Corte:** 13 de diciembre de 2026, con `main` en `ba2719a`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
 
 **Estados**
 
@@ -22,7 +22,7 @@
 | RF-04 | Acreditación única | ✅ | #70, #72, #73 | — |
 | RF-05 | Pago sin recarga a revisión | ✅ base · 🟡 bandeja | #62 · #78 (#75, cambios solicitados) | El escritor compatible #114 precede a la migración #78. Las 36 pruebas de regresión pasaron; falta revisión del último commit. |
 | RF-06 | Conciliación | 🟡 | #81, #88 (#16) | #103 corrige la paginación y #107 aísla los errores por cuenta. El #126 reanuda el recorrido con el cursor de #113 y los permisos de #118. Falta completar la revisión y la promoción. |
-| RF-07 | Estado de la recarga en pantalla | 🟡 🧪 | #83, #95 (#14) | Consulta periódica sobre la fuente simulada. |
+| RF-07 | Estado de la recarga en pantalla | 🟡 🧪 | #83, #95 (#14) | Consulta periódica sobre la fuente simulada. En #110 el vencimiento local retira el QR y el botón de pago simulado, permite generar otro y mantiene la consulta de la recarga vigente. |
 | RF-08 | Recarga en efectivo | ⛔ | #25 | Sin PR. |
 | RF-09 | Lectura NFC (`NDEFReader`) | ⛔ | #14, #17 | El formato de la credencial (token NDEF) se define en #89. |
 | RF-10 | Alternativas a NFC: abrir la URL NDEF con el lector nativo, código QR de la credencial, o matrícula más PIN con límite de intentos | ⛔ | #14 | Ninguno de los tres caminos está implementado. |
@@ -46,7 +46,7 @@
 | Req. | Qué pide | Estado | Evidencia o falta |
 | :--- | :--- | :--- | :--- |
 | RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | 🟡 servidor local | #104 registra 3.000 cobros sintéticos con 20 concurrentes, sin errores. p95 del ledger entre 133,7 y 141,6 ms. Falta medir el recorrido desde el dispositivo con sesión real. |
-| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. El #121 comprueba dos entregas fuera de la ventana (±305 s), HTTP 401 y cero efectos en PostgreSQL. Pendiente medir la respuesta HTTP 2xx en el entorno de integración. |
+| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. El #121 comprueba dos entregas fuera de la ventana (±305 s), HTTP 401 y cero efectos en PostgreSQL. Falta medir la respuesta HTTP 2xx en integración con un tercero simulado cuya demora exceda dos segundos. |
 | RNF-03 | Partida doble, centavos enteros, asientos inmutables | ✅ | #57 y las pruebas `asientos-ledger`. |
 | RNF-04 | Datos de menores | 🟡 | Cifrado de alérgenos en #85; token NDEF sin datos personales en #89. |
 | RNF-05 | Disponibilidad y efectivo como respaldo | ⛔ | Depende de RF-08. |
@@ -62,7 +62,7 @@
 
 | Req. | Estado | Evidencia o falta |
 | :--- | :--- | :--- |
-| RN-01 Sin sobregiro | ✅ | Restricción en la base de datos (#57); prueba de 20 cobros con saldo para 5. |
+| RN-01 Sin sobregiro | 🟡 | ✅ En la base de datos (#57, en `main`): restricción de saldo y `tests/asientos-ledger.test.mjs` («20 compras simultáneas con saldo para 5 aprueban exactamente 5»), que escribe asientos directamente, sin `cobrar` ni evaluador. ⛔ Falta la misma prueba a través de `cobrar` con reglas reales, que está en la cadena #89 → #94 (contrato de reglas §6–7). |
 | RN-02 Límite de la cuenta receptora | ⛔ | #26; falta `estadoLimiteCuenta`. |
 | RN-03 Reposición de credencial | 🟡 | #89: una sola credencial activa por alumno; el saldo vive en la cuenta. |
 | RN-04 Una cuenta receptora por escuela | 🟡 | Hay una cuenta BANCO por cooperativa (#57). La regla por escuela no está forzada. |
@@ -81,7 +81,7 @@
 | Reporte agregado | ⛔ |
 | Reglas y hora de entrega confirmadas | ⛔ El formulario del kickoff no las define. |
 
-## Riesgos para el 12 de diciembre
+## Riesgos para la entrega del 15 de diciembre
 
 1. **El cobro no está fusionado.** La cadena #89 → #94 espera nueva revisión sobre los commits corregidos. Sin ella no hay caja, no se valida Pagos (#12) y no se cumplen RF-11 a RF-14.
 2. **Ninguna regla del tutor se aplica todavía de punta a punta.** El evaluador (#85) existe, pero `cobrar` le pasa alérgenos y categorías vacíos hasta que exista la migración de esas columnas y del consentimiento. El tope diario es lo más cercano: está persistido en #80 (aprobado, sin fusionar) y lo lee `cobrar`. Aun así, falta la ruta `POST /api/pos/cobrar` y probar ahí un cobro permitido y otro rechazado.
@@ -90,6 +90,21 @@
 
 **Propuesta de recorte:**
 - **Código fusionado con pruebas:** creación de la recarga QR, webhook verificado y acreditación única (✅). El pago de un centavo consta en #5. Para presentar el flujo completo falta verificar su acreditación por webhook y la lectura autorizada de saldo (RNF-07).
-- **No es real todavía:** el saldo que ve el tutor. `saldo` autorizado (#77) tiene cambios solicitados y no hay sesión de tutor. El saldo contable interno sí está en `main`, pero solo se consulta desde las pruebas.
-- **El cobro:** se presenta con sus pruebas si la cadena #89 → #94 se fusiona a tiempo.
+- **No es real todavía:** el saldo que ve el tutor. `saldo` autorizado (#77) y su exportación (#139) siguen en revisión. Falta la sesión de tutor. El saldo contable interno sí está en `main`, pero solo se consulta desde las pruebas. Para presentarlo como real y autorizado hace falta una prueba por la ruta de la PWA: un tutor con vínculo vigente recibe el saldo, y una consulta sin vínculo devuelve 403 sin datos.
+- **El cobro:** si la cadena #89 → #94 se fusiona a tiempo, se muestran sus pruebas como evidencia del **núcleo** (atomicidad, idempotencia, sin sobregiro, con reglas de fixtures). El **flujo real** de cobro solo se presenta cuando se ejecute por `POST /api/pos/cobrar`, con sesión de cajero y reglas persistidas (contrato de reglas §6–7).
 - **Las pantallas:** se muestran rotuladas como simuladas.
+
+## Ensayo local para la entrega del 15
+
+La suite de la base publicada ba2719a pasó 72 de 72 pruebas, además de lint, tipos y compilación.
+
+Se integraron los cambios de Erika en #83 y #95 (hasta a8de327) con el ensayo de Pagos descrito en #104, el QR de #110 (6208b93) y el saldo de #77/#139 (0e50a7a y 811a9af). El árbol local resultante 46193c6 pasó lint, tipos, compilación y 188 de 188 pruebas sobre PostgreSQL desechable.
+
+| Recorrido | Evidencia observada |
+| --- | --- |
+| Recarga de un centavo con pey simulado | Una entrega sin firma devolvió 401 y dejó cero eventos. Tres entregas válidas del mismo evento acreditaron una sola vez. |
+| Saldo, compra y reverso | El saldo pasó por 0, 1, 0 y 1 centavos. Repetir compra y reverso conservó sus resultados. Se verificaron tres transacciones, seis asientos, partida doble y reconstrucción del saldo. |
+| Ámbito del saldo | Antes del primer anticipo, con dos cooperativas de la misma escuela, el lector recibe un rechazo de autorización. Una cuenta atribuida permite leer el tope únicamente en su cooperativa. |
+| Tutor en navegador móvil | Con el reloj del navegador vencido y el servidor todavía en PENDIENTE, se retiraron imagen y botón de pago simulado y se habilitó otro QR. La consulta de la recarga seguía activa. La decodificación independiente conservó acentos y emoji. |
+
+Para presentar el cobro real, aprobar e integrar los PR de Pagos y Campus, comprobar las sesiones y el recorrido por POS en HTTPS, y correlacionar una transacción real de $0.01 MXN con su webhook, asiento único y saldo autorizado. Para la entrega simulada se puede ensayar la pantalla con datos ficticios y rotular el video. La carga a la plataforma requiere confirmar la URL de entrega, sus reglas y la hora de cierre.
