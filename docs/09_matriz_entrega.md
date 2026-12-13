@@ -62,7 +62,7 @@
 
 | Req. | Estado | Evidencia o falta |
 | :--- | :--- | :--- |
-| RN-01 Sin sobregiro | ✅ | Restricción en la base de datos (#57); prueba de 20 cobros con saldo para 5. |
+| RN-01 Sin sobregiro | 🟡 | ✅ En la base de datos (#57, en `main`): restricción de saldo y `tests/asientos-ledger.test.mjs` («20 compras simultáneas con saldo para 5 aprueban exactamente 5»), que escribe asientos directamente, sin `cobrar` ni evaluador. ⛔ Falta la misma prueba a través de `cobrar` con reglas reales, que está en la cadena #89 → #94 (contrato de reglas §6–7). |
 | RN-02 Límite de la cuenta receptora | ⛔ | #26; falta `estadoLimiteCuenta`. |
 | RN-03 Reposición de credencial | 🟡 | #89: una sola credencial activa por alumno; el saldo vive en la cuenta. |
 | RN-04 Una cuenta receptora por escuela | 🟡 | Hay una cuenta BANCO por cooperativa (#57). La regla por escuela no está forzada. |
