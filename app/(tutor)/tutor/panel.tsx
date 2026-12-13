@@ -43,8 +43,8 @@ export function PanelTutor() {
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
-  // Falla al consultar el estado: detiene el seguimiento sin afirmar que el pago falló.
-  const [falla, setFalla] = useState<string | null>(null);
+  const [falla, setFalla] = useState<string | null>(null); // consulta fallida: detiene el seguimiento sin afirmar que el pago falló
+  const botonSaldo = useRef<HTMLButtonElement>(null), regionSaldo = useRef<HTMLDivElement>(null);
   const [intento, setIntento] = useState(0);
   // Selección, alumno y recarga vigentes: las respuestas que llegan después de cambiar de alumno o de QR se descartan.
   const seleccion = useRef(0);
@@ -57,6 +57,7 @@ export function PanelTutor() {
     actualizarSaldo({ tipo: 'inicio', id });
     const r = await seguro(() => leerSaldo({ cooperativaId: a.cooperativaId, estudianteId: a.estudianteId }));
     actualizarSaldo({ tipo: 'fin', id, resultado: r });
+    if (r.ok && document.activeElement === botonSaldo.current) regionSaldo.current?.focus(); // el botón se va: el foco no se pierde
   }
 
   function elegir(a: AlumnoTutor) {
@@ -69,7 +70,7 @@ export function PanelTutor() {
   // await): nunca se pinta «acreditada» junto al saldo anterior. El saldo se relee, nunca se suma aquí.
   function aplicar(consulta: ConsultaRecarga, releerSaldo: boolean) {
     setRecarga((previa) => aplicarConsulta(previa, consulta));
-    if (releerSaldo && vigente.current) void refrescarSaldo(vigente.current);
+    if (releerSaldo) { setFalla(null); if (vigente.current) void refrescarSaldo(vigente.current); } // PAGADA cierra un fallo previo
   }
 
   async function cargar() {
@@ -100,8 +101,7 @@ export function PanelTutor() {
     return () => { vivo = false; clearTimeout(espera); };
   }, [seguida, intento]);
 
-  // Reloj del vencimiento, solo mientras el QR está pendiente.
-  const pendiente = recarga?.estado === 'PENDIENTE';
+  const pendiente = recarga?.estado === 'PENDIENTE'; // el reloj del vencimiento corre solo mientras tanto
   useEffect(() => {
     if (!pendiente) return;
     const reloj = setInterval(() => setAhora(Date.now()), 1_000);
@@ -160,7 +160,7 @@ export function PanelTutor() {
 
       <section aria-label="Saldo" style={{ margin: '16px 0' }}>
         <h2>Saldo</h2>
-        <div role="status" aria-live="polite">
+        <div role="status" aria-live="polite" ref={regionSaldo} tabIndex={-1}>
           {lectura.estado === 'disponible' ? (
             <>
               <p style={{ fontSize: '2rem', margin: 0 }}><strong data-testid="saldo">{mxn(lectura.saldo.saldoCentavos)}</strong></p>
@@ -170,7 +170,7 @@ export function PanelTutor() {
         </div>
         {/* Región viva persistente; el botón sigue montado al reintentar para no perder el foco. */}
         {(lectura.estado === 'error' || (lectura.estado === 'cargando' && reintentoSaldo)) && (
-          <button type="button" aria-disabled={lectura.estado === 'cargando'}
+          <button type="button" ref={botonSaldo} aria-disabled={lectura.estado === 'cargando'}
             onClick={() => { if (lectura.estado === 'error') { setReintentoSaldo(true); void refrescarSaldo(alumno); } }}>Reintentar</button>
         )}
       </section>
@@ -194,11 +194,11 @@ export function PanelTutor() {
           {recarga?.estado === 'PAGADA' && `✅ Recarga de ${mxn(recarga.montoCentavos)} acreditada.`}
           {recarga?.estado === 'EXPIRADA' && 'El QR venció. Si pagaste a tiempo, la recarga aparecerá en unos minutos; si no, genera uno nuevo.'}
           {recarga?.estado === 'REVISION' && 'El pago está en revisión. Esta pantalla se actualizará cuando se confirme.'}
-          {recarga && falla && (errorDefinitivo(falla)
+          {recarga && falla && recarga.estado !== 'PAGADA' && (errorDefinitivo(falla)
             ? ` ${mensaje(falla)} Genera un QR nuevo.`
             : ' No pudimos confirmar el estado del pago. Eso no significa que haya fallado.')}
         </p>
-        {recarga && falla && !errorDefinitivo(falla) && (
+        {recarga && falla && recarga.estado !== 'PAGADA' && !errorDefinitivo(falla) && (
           <p><button type="button" onClick={() => { setFalla(null); setIntento((n) => n + 1); }}>Reintentar consulta</button></p>
         )}
 
