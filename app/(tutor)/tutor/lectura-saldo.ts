@@ -1,5 +1,5 @@
 import type { SaldoAlumno } from '../_datos/fuente.ts';
-import type { Resultado } from './acciones.ts';
+import type { ResultadoCliente } from './decisiones.ts';
 
 type LecturaSaldo =
   | { estado: 'cargando'; id: number }
@@ -8,7 +8,7 @@ type LecturaSaldo =
 
 type Accion =
   | { tipo: 'inicio'; id: number }
-  | { tipo: 'fin'; id: number; resultado: Resultado<SaldoAlumno> };
+  | { tipo: 'fin'; id: number; resultado: ResultadoCliente<SaldoAlumno> };
 
 export const lecturaInicial: LecturaSaldo = { estado: 'cargando', id: 0 };
 

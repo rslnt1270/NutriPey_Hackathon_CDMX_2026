@@ -3,8 +3,8 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
 import type { AlumnoTutor } from '../_datos/fuente.ts';
-import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago, type Resultado } from './acciones.ts';
-import { MONTOS_CENTAVOS, MONTO_INICIAL, errorDefinitivo, sigueVigente } from './decisiones.ts';
+import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago } from './acciones.ts';
+import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, sigueVigente, type ResultadoCliente } from './decisiones.ts';
 import { aplicarConsulta, mxn, sigueAbierta } from './estado.ts';
 import { actualizarLecturaSaldo, lecturaInicial } from './lectura-saldo.ts';
 
@@ -21,7 +21,7 @@ const MENSAJES: Record<string, string> = {
 const mensaje = (codigo: string) => MENSAJES[codigo] ?? 'Ocurrió un error. Intenta de nuevo.';
 
 /** Una acción que falla por red se vuelve un resultado, igual que un error del servidor. */
-async function seguro<T>(accion: () => Promise<Resultado<T>>): Promise<Resultado<T>> {
+async function seguro<T>(accion: () => Promise<ResultadoCliente<T>>): Promise<ResultadoCliente<T>> {
   try { return await accion(); } catch { return { ok: false, error: 'RED' }; }
 }
 
@@ -36,6 +36,7 @@ export function PanelTutor() {
   const [alumno, setAlumno] = useState<AlumnoTutor | null>(null);
   const [lectura, actualizarSaldo] = useReducer(actualizarLecturaSaldo, lecturaInicial);
   const siguienteLectura = useRef(0);
+  const [reintentoSaldo, setReintentoSaldo] = useState(false);
   const [monto, setMonto] = useState<number>(MONTO_INICIAL);
   const [qr, setQr] = useState<string | null>(null);
   const [recarga, setRecarga] = useState<ConsultaRecarga | null>(null);
@@ -45,10 +46,11 @@ export function PanelTutor() {
   // Falla al consultar el estado: detiene el seguimiento sin afirmar que el pago falló.
   const [falla, setFalla] = useState<string | null>(null);
   const [intento, setIntento] = useState(0);
-  // Alumno y recarga vigentes: las respuestas que llegan después de cambiar de alumno o de QR se descartan.
-  const vigente = useRef<string | null>(null);
+  // Selección, alumno y recarga vigentes: las respuestas que llegan después de cambiar de alumno o de QR se descartan.
+  const seleccion = useRef(0);
+  const vigente = useRef<AlumnoTutor | null>(null);
   const recargaVigente = useRef<string | null>(null);
-  const actual = () => ({ alumno: vigente.current, recarga: recargaVigente.current });
+  const actual = () => ({ seleccion: seleccion.current, alumno: vigente.current?.estudianteId ?? null, recarga: recargaVigente.current });
 
   async function refrescarSaldo(a: AlumnoTutor) {
     const id = ++siguienteLectura.current;
@@ -58,14 +60,21 @@ export function PanelTutor() {
   }
 
   function elegir(a: AlumnoTutor) {
-    vigente.current = a.estudianteId; recargaVigente.current = null;
-    setAlumno(a); setQr(null); setRecarga(null); setError(null); setFalla(null);
+    seleccion.current++; vigente.current = a; recargaVigente.current = null;
+    setAlumno(a); setQr(null); setRecarga(null); setError(null); setFalla(null); setReintentoSaldo(false);
     void refrescarSaldo(a);
+  }
+
+  // PAGADA invalida el saldo en la MISMA actualización (refrescarSaldo despacha «cargando» antes de su
+  // await): nunca se pinta «acreditada» junto al saldo anterior. El saldo se relee, nunca se suma aquí.
+  function aplicar(consulta: ConsultaRecarga, releerSaldo: boolean) {
+    setRecarga((previa) => aplicarConsulta(previa, consulta));
+    if (releerSaldo && vigente.current) void refrescarSaldo(vigente.current);
   }
 
   async function cargar() {
     setError(null);
-    const r = await seguro(cargarPanel);
+    const r = await enExclusiva('nutripey-sesion-demo', () => seguro(cargarPanel));
     if (!r.ok) { setError(mensaje(r.error)); return; }
     setAlumnos(r.valor.alumnos); setSimulada(r.valor.simulada);
     if (r.valor.alumnos.length > 0) elegir(r.valor.alumnos[0]);
@@ -74,22 +83,22 @@ export function PanelTutor() {
 
   // Consulta periódica en serie (una a la vez) mientras la recarga pueda cambiar sola. EXPIRADA se
   // sigue consultando un rato: un pago hecho a tiempo puede acreditarse después del vencimiento.
-  const seguida = recarga && !falla && sigueAbierta(recarga.estado) ? recarga.recargaId : null;
-  const expiraEn = recarga?.expiraEn;
+  const seguida = recarga && !falla && sigueAbierta(recarga.estado, ahora - Date.parse(recarga.expiraEn)) ? recarga.recargaId : null;
   useEffect(() => {
-    if (!seguida || !expiraEn) return;
+    if (!seguida) return;
     let vivo = true;
     let espera: ReturnType<typeof setTimeout>;
+    const pedido = actual();
     const ciclo = async () => {
-      const r = await seguro(() => consultarEstado(seguida));
-      if (!vivo) return;
-      if (!r.ok) { setFalla(r.error); return; } // se detiene: «Reintentar» o un QR nuevo
-      setRecarga((previa) => aplicarConsulta(previa, r.valor));
-      if (sigueAbierta(r.valor.estado, Date.now() - Date.parse(expiraEn))) espera = setTimeout(ciclo, CONSULTA_MS);
+      const paso = await consultarPaso(() => seguro(() => consultarEstado(seguida)), pedido, actual, Date.now);
+      if (!vivo || paso.tipo === 'descartar') return;
+      if (paso.tipo === 'falla') { setFalla(paso.codigo); return; } // se detiene: «Reintentar» o un QR nuevo
+      aplicar(paso.consulta, paso.releerSaldo);
+      if (paso.seguir) espera = setTimeout(ciclo, CONSULTA_MS);
     };
     espera = setTimeout(ciclo, CONSULTA_MS);
     return () => { vivo = false; clearTimeout(espera); };
-  }, [seguida, expiraEn, intento]);
+  }, [seguida, intento]);
 
   // Reloj del vencimiento, solo mientras el QR está pendiente.
   const pendiente = recarga?.estado === 'PENDIENTE';
@@ -99,18 +108,14 @@ export function PanelTutor() {
     return () => clearInterval(reloj);
   }, [pendiente]);
 
-  // Al acreditarse, el saldo se vuelve a leer del servidor: nunca se suma en el navegador.
-  const pagada = recarga?.estado === 'PAGADA' ? recarga.recargaId : null;
-  useEffect(() => { if (pagada && alumno) void refrescarSaldo(alumno); }, [pagada]);
-
   async function generar() {
     if (!alumno) return;
-    const solicitado = alumno.estudianteId;
     recargaVigente.current = null;
+    const pedido = actual();
     setOcupado(true); setError(null); setQr(null); setRecarga(null); setFalla(null);
     try {
-      const r = await seguro(() => generarRecarga({ cooperativaId: alumno.cooperativaId, estudianteId: solicitado }, monto));
-      if (vigente.current !== solicitado) return; // el QR acredita al alumno que lo pidió: no mostrarlo bajo otro
+      const r = await seguro(() => generarRecarga({ cooperativaId: alumno.cooperativaId, estudianteId: alumno.estudianteId }, monto));
+      if (!sigueVigente(pedido, actual())) return; // el QR acredita al alumno que lo pidió: no mostrarlo bajo otro
       if (!r.ok) setError(mensaje(r.error));
       else if (!r.valor.ok) setError(mensaje(r.valor.motivo));
       else {
@@ -126,10 +131,9 @@ export function PanelTutor() {
 
   async function pagarSimulado() {
     if (!recarga) return;
-    const pedido = actual();
-    const r = await seguro(() => simularPago(recarga.recargaId));
-    if (!sigueVigente(pedido, actual())) return; // el error de A no aparece bajo B
-    if (r.ok) setRecarga((previa) => aplicarConsulta(previa, r.valor)); else setError(mensaje(r.error));
+    const paso = await consultarPaso(() => seguro(() => simularPago(recarga.recargaId)), actual(), actual, Date.now);
+    if (paso.tipo === 'falla') setError(mensaje(paso.codigo)); // el error de A no aparece bajo B: 'descartar'
+    else if (paso.tipo === 'aplicar') aplicar(paso.consulta, paso.releerSaldo);
   }
 
   const marco = { maxWidth: 480, margin: '0 auto', padding: 16, fontFamily: 'system-ui, sans-serif' };
@@ -156,14 +160,19 @@ export function PanelTutor() {
 
       <section aria-label="Saldo" style={{ margin: '16px 0' }}>
         <h2>Saldo</h2>
-        {lectura.estado === 'disponible' ? (
-          <>
-            <p style={{ fontSize: '2rem', margin: 0 }}><strong data-testid="saldo">{mxn(lectura.saldo.saldoCentavos)}</strong></p>
-            <p>Gastado hoy: {mxn(lectura.saldo.gastadoHoyCentavos)}{lectura.saldo.topeDiarioCentavos !== null && <> de {mxn(lectura.saldo.topeDiarioCentavos)} (tope diario)</>}</p>
-          </>
-        ) : lectura.estado === 'error' ? (
-          <p role="alert">{mensaje(lectura.codigo)} <button type="button" onClick={() => refrescarSaldo(alumno)}>Reintentar</button></p>
-        ) : <p>Cargando…</p>}
+        <div role="status" aria-live="polite">
+          {lectura.estado === 'disponible' ? (
+            <>
+              <p style={{ fontSize: '2rem', margin: 0 }}><strong data-testid="saldo">{mxn(lectura.saldo.saldoCentavos)}</strong></p>
+              <p>Gastado hoy: {mxn(lectura.saldo.gastadoHoyCentavos)}{lectura.saldo.topeDiarioCentavos !== null && <> de {mxn(lectura.saldo.topeDiarioCentavos)} (tope diario)</>}</p>
+            </>
+          ) : <p>{lectura.estado === 'error' ? mensaje(lectura.codigo) : 'Cargando saldo…'}</p>}
+        </div>
+        {/* Región viva persistente; el botón sigue montado al reintentar para no perder el foco. */}
+        {(lectura.estado === 'error' || (lectura.estado === 'cargando' && reintentoSaldo)) && (
+          <button type="button" aria-disabled={lectura.estado === 'cargando'}
+            onClick={() => { if (lectura.estado === 'error') { setReintentoSaldo(true); void refrescarSaldo(alumno); } }}>Reintentar</button>
+        )}
       </section>
 
       <section aria-label="Recargar">
