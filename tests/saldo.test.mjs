@@ -96,6 +96,7 @@ function conPausa(pool, trasAutorizar) {
 }
 
 test('tutor vinculado, cajero y admin activos leen el mismo saldo, igual a la suma de asientos', () => isolated(async (s) => {
+  await s.client.query('DELETE FROM cooperativa WHERE id=$1', [s.hermana]);
   const vacio = { saldoCentavos: 0, gastadoHoyCentavos: 0, topeDiarioCentavos: null };
   assert.deepEqual(await comoTutor(s), vacio, 'sin cuenta todavía: saldo cero');
   await acreditar(s, 100);
@@ -110,18 +111,22 @@ test('tutor vinculado, cajero y admin activos leen el mismo saldo, igual a la su
 
 test('gastado hoy CDMX: compras de hoy menos sus reversos; ayer no cuenta ni su reverso de hoy', () => isolated(async (s) => {
   await acreditar(s, 1000);
-  const antes = "(date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') - interval '1 minute'";
-  const antesDeHoy = (await s.uno(`SELECT ${antes} AS t`)).t;
-  await compra(s, 40);
-  await compra(s, 30, { reversoEn: null });
-  await compra(s, 20, { creadaEn: antesDeHoy });
-  await compra(s, 15, { creadaEn: antesDeHoy, reversoEn: null });
+  // El esquema aislado precede a pg_catalog en search_path. Fijar el reloj solo en esta prueba.
+  await s.client.query(`CREATE FUNCTION statement_timestamp() RETURNS timestamptz LANGUAGE sql STABLE
+    AS $$ SELECT timestamptz '2026-12-13 00:05:00 America/Mexico_City' $$`);
+  const hoy = '2026-12-13 00:01:00 America/Mexico_City';
+  const ayer = '2026-12-12 23:59:00 America/Mexico_City';
+  await compra(s, 40, { creadaEn: hoy });
+  await compra(s, 30, { creadaEn: hoy, reversoEn: hoy });
+  await compra(s, 20, { creadaEn: ayer });
+  await compra(s, 15, { creadaEn: ayer, reversoEn: hoy });
   const r = await comoTutor(s);
   assert.deepEqual(r, { saldoCentavos: 1000 - 40 - 20, gastadoHoyCentavos: 40, topeDiarioCentavos: null });
   assert.equal(r.saldoCentavos, await sumaAsientos(s), 'saldo materializado = asientos');
 }));
 
 test('tope diario: nulo sin regla o con tope nulo; con valor, el entero guardado (incluido 0)', () => isolated(async (s) => {
+  await acreditar(s, 1);
   await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,NULL)', [s.alumno]);
   assert.equal((await comoTutor(s)).topeDiarioCentavos, null);
   for (const tope of [5000, 0, Number.MAX_SAFE_INTEGER]) {
@@ -157,6 +162,18 @@ test('403: tutor sin vínculo, revocado, de otra cooperativa; operador ajeno o i
   assert.equal(await rechazo(comoTutor(s)), 'ErrorNoAutorizado', 'vínculo revocado');
   await s.client.query('UPDATE operador SET activo=false WHERE id=$1', [cajero]);
   assert.equal(await rechazo(comoOperador(s, cajero)), 'ErrorNoAutorizado', 'cajero dado de baja entre consultas');
+}));
+
+test('dos cooperativas sin anticipo: ninguna puede leer el tope hasta atribuir la cuenta', () => isolated(async (s) => {
+  await s.client.query('INSERT INTO regla_tutor(estudiante_id,tope_diario_centavos) VALUES ($1,5000)', [s.alumno]);
+  for (const cooperativaId of [s.coop, s.hermana]) {
+    const operador = await s.operador(cooperativaId);
+    await assert.rejects(comoOperador(s, operador, { cooperativaId }), ErrorNoAutorizado);
+    await assert.rejects(comoTutor(s, { cooperativaId }), ErrorNoAutorizado);
+  }
+  await acreditar(s, 1);
+  assert.equal((await comoTutor(s)).topeDiarioCentavos, 5000);
+  await assert.rejects(comoTutor(s, { cooperativaId: s.hermana }), ErrorNoAutorizado);
 }));
 
 test('alumno trasladado entre la autorización y la lectura: 403 sin su nuevo tope', () => isolated(async (s) => {
