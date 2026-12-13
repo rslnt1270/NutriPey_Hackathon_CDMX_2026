@@ -6,6 +6,7 @@ import {
   INACTIVIDAD_DEMO_MS, MAX_RECARGAS_DEMO, MAX_VISITANTES_DEMO, VIGENCIA_QR_DEMO_MS, crearFuenteDemo, crearRegistroDemo, fuenteTutor,
 } from '../app/(tutor)/_datos/fuente.ts';
 import { CONSULTA_TRAS_VENCER_MS, aplicarConsulta, mxn, sigueAbierta } from '../app/(tutor)/tutor/estado.ts';
+import { conFuente } from '../app/(tutor)/tutor/resultado.ts';
 
 // #14: fuente simulada y reglas del panel del tutor. No toca PostgreSQL ni pey.
 const reloj = () => { let t = Date.parse('2026-12-09T15:00:00Z'); return { ahora: () => t, avanzar: (ms) => { t += ms; } }; };
@@ -119,11 +120,24 @@ test('panel: respuestas de otra recarga o atrasadas no cambian lo mostrado', () 
   assert.equal(aplicarConsulta({ ...base, estado: 'EXPIRADA' }, revision), revision, 'pago tardío pasa a revisión');
   assert.equal(aplicarConsulta(revision, pagada), pagada);
   assert.equal(aplicarConsulta({ ...base, estado: 'EXPIRADA' }, pagada), pagada, 'pago a tiempo acreditado tras vencer');
-  assert.deepEqual(['PENDIENTE', 'REVISION', 'EXPIRADA', 'PAGADA'].map((e) => sigueAbierta(e)), [true, true, true, false]);
+  assert.deepEqual(['PENDIENTE', 'REVISION', 'EXPIRADA', 'PAGADA'].map((e) => sigueAbierta(e, 0)), [true, true, true, false]);
+  assert.equal(sigueAbierta('EXPIRADA', 3 * 60 * 60_000), false, 'horas después de vencer ya no se consulta');
   assert.equal(sigueAbierta('EXPIRADA', CONSULTA_TRAS_VENCER_MS - 1), true, 'EXPIRADA se sigue consultando un rato');
   assert.equal(sigueAbierta('EXPIRADA', CONSULTA_TRAS_VENCER_MS), false, 'y luego se deja de consultar');
 });
 
 test('panel: montos en pesos sin punto flotante', () => {
   assert.deepEqual([0, 1, 1050, 20_000, 123_456_789].map(mxn), ['$0.00', '$0.01', '$10.50', '$200.00', '$1,234,567.89']);
+});
+
+test('acciones: el error público lleva código y, en ENTRADA_INVALIDA, el campo', async () => {
+  const f = crearFuenteDemo();
+  const [a] = await f.alumnos();
+  // Mismo camino que generarRecarga(ref, 1.5), sin la cookie de Next.
+  assert.deepEqual(await conFuente(f, (x) => x.crearRecargaQr({ ...a, montoCentavos: 1.5 })), { ok: false, error: 'ENTRADA_INVALIDA', campo: 'montoCentavos' });
+  assert.deepEqual(await conFuente(f, (x) => x.consultarRecarga({ recargaId: 'no-existe' })), { ok: false, error: 'ENTRADA_INVALIDA', campo: 'recargaId' });
+  assert.deepEqual(await conFuente(f, (x) => x.saldo({ ...a, estudianteId: randomUUID() })), { ok: false, error: 'NO_AUTORIZADO' });
+  assert.deepEqual(await conFuente(f, () => { throw new Error('Alumno Fulano'); }), { ok: false, error: 'INTERNO' }, 'sin detalles');
+  assert.deepEqual(await conFuente(null, (x) => x.alumnos()), { ok: false, error: 'SIN_SESION' });
+  assert.equal((await conFuente(f, (x) => x.alumnos())).ok, true);
 });

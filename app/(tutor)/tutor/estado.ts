@@ -16,8 +16,11 @@ export function aplicarConsulta(actual: ConsultaRecarga | null, nueva: ConsultaR
 /** Tras vencer, se sigue consultando un rato: un pago hecho a tiempo puede acreditarse después (EXPIRADA → PAGADA). */
 export const CONSULTA_TRAS_VENCER_MS = 15 * 60_000;
 
-/** Estados que todavía pueden cambiar sin acción del tutor. EXPIRADA, solo dentro de la ventana. */
-export function sigueAbierta(estado: EstadoRecarga, msDesdeVencimiento = 0): boolean {
+/**
+ * Estados que todavía pueden cambiar sin acción del tutor. EXPIRADA, solo dentro de la ventana; por
+ * eso el tiempo desde el vencimiento es obligatorio (sin él, una EXPIRADA se consultaría siempre).
+ */
+export function sigueAbierta(estado: EstadoRecarga, msDesdeVencimiento: number): boolean {
   if (estado === 'EXPIRADA') return msDesdeVencimiento < CONSULTA_TRAS_VENCER_MS;
   return estado === 'PENDIENTE' || estado === 'REVISION';
 }

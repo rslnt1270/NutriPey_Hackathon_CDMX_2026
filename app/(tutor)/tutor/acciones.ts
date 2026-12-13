@@ -3,20 +3,18 @@
 // sin detalles ni datos personales.
 import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
-import { respuestaDeError } from '@/src/server/ledger/index.ts';
 import type { ConsultaRecarga, ResultadoRecargaQr } from '@/src/server/pey/recargas.ts';
 import { demoHabilitada, fuenteTutor, type AlumnoRef, type AlumnoTutor, type FuenteTutor, type SaldoAlumno } from '../_datos/fuente.ts';
-
-/** Error con el cuerpo público del contrato §5: código y, en ENTRADA_INVALIDA, el campo. */
-export type Resultado<T> = { ok: true; valor: T } | { ok: false; error: string; campo?: string };
+import { conFuente as ejecutar, type Resultado } from './resultado.ts';
 
 const COOKIE_DEMO = 'nutripey_demo';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Sesión demo del visitante. Solo `cargarPanel` la crea; las demás acciones exigen que ya exista.
- * Así ninguna recarga nace antes de que el navegador tenga la cookie: si dos pestañas abren a la
- * vez, la última cookie gana antes de cualquier mutación y todas las pestañas comparten esa sesión.
+ * Así ninguna recarga nace antes de que el navegador tenga la cookie. Si dos pestañas abren a la
+ * vez sin cookie, el panel serializa `cargarPanel` entre pestañas (Web Locks, #95): la segunda
+ * petición sale con la cookie de la primera y la reutiliza en lugar de emitir otra.
  */
 async function sesionDemo(crear = false): Promise<string | null> {
   if (!demoHabilitada()) return null;
@@ -30,14 +28,7 @@ async function sesionDemo(crear = false): Promise<string | null> {
 }
 
 async function conFuente<T>(f: (fuente: FuenteTutor) => Promise<T>, crearSesion = false): Promise<Resultado<T>> {
-  const fuente = fuenteTutor(await sesionDemo(crearSesion));
-  if (!fuente) return { ok: false, error: 'SIN_SESION' };
-  try {
-    return { ok: true, valor: await f(fuente) };
-  } catch (error) {
-    const { error: codigo, campo } = respuestaDeError(error).body;
-    return campo ? { ok: false, error: codigo, campo } : { ok: false, error: codigo };
-  }
+  return ejecutar(fuenteTutor(await sesionDemo(crearSesion)), f);
 }
 
 export async function cargarPanel(): Promise<Resultado<{ alumnos: AlumnoTutor[]; simulada: boolean }>> {
