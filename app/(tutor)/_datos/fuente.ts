@@ -90,12 +90,12 @@ export function crearFuenteDemo(ahora: () => number = Date.now): FuenteTutor {
     },
     async consultarRecarga({ recargaId }) { return consulta(recarga(recargaId)); },
     async simularPago({ recargaId }) {
-      const r = recarga(recargaId);
-      if (consulta(r).estado !== 'PENDIENTE') throw new ErrorEntrada('recargaId', 'La recarga ya no está pendiente');
+      const r = recarga(recargaId), t = ahora(); // un solo instante para validar la vigencia y registrar el pago
+      if (r.pagadaEn !== null || t >= r.expiraEn) throw new ErrorEntrada('recargaId', 'La recarga ya no está pendiente');
       const saldo = st.saldos.get(r.alumno.estudianteId)!;
       const nuevo = saldo.saldoCentavos + r.montoCentavos;
       if (!Number.isSafeInteger(nuevo)) throw new ErrorInterno('Saldo fuera del rango seguro');
-      r.pagadaEn = ahora();
+      r.pagadaEn = t;
       saldo.saldoCentavos = nuevo; // una sola vez: la recarga deja de estar PENDIENTE
       return consulta(r);
     },
