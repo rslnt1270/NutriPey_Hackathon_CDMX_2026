@@ -46,7 +46,7 @@
 | Req. | Qué pide | Estado | Evidencia o falta |
 | :--- | :--- | :--- | :--- |
 | RNF-01 | Caja p95 ≤ 800 ms; servidor ≤ 300 ms | ⛔ sin medir | Requiere el flujo de caja. El evaluador solo mide 0.07 ms p95 (#85). |
-| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. ⛔ Sin evidencia citada: el rechazo de un timestamp fuera de la tolerancia de 5 minutos y la respuesta 2xx en menos de 2 s. |
+| RNF-02 | Webhook firmado, tolerancia de 5 min y respuesta en menos de 2 s | 🟡 | ✅ Firma: las pruebas de #73 muestran que una firma inválida, ausente o de otro secreto no deja filas. ⛔ Sin evidencia citada: el rechazo de un timestamp fuera de la tolerancia de 5 minutos con firma válida, y la respuesta 2xx en menos de 2 s **sin esperar a terceros** (medida con un tercero simulado que tarda más de 2 s). |
 | RNF-03 | Partida doble, centavos enteros, asientos inmutables | ✅ | #57 y las pruebas `asientos-ledger`. |
 | RNF-04 | Datos de menores | 🟡 | Cifrado de alérgenos en #85; token NDEF sin datos personales en #89. |
 | RNF-05 | Disponibilidad y efectivo como respaldo | ⛔ | Depende de RF-08. |
@@ -90,6 +90,6 @@
 
 **Propuesta de recorte:**
 - **Código fusionado con pruebas:** creación de la recarga QR, webhook verificado y acreditación única (✅). Para presentarlos como flujo real falta documentar una ejecución con pey por un centavo (RNF-07).
-- **No es real todavía:** el saldo que ve el tutor. `saldo` autorizado (#77) tiene cambios solicitados y no hay sesión de tutor. El saldo contable interno sí está en `main`, pero solo se consulta desde las pruebas.
-- **El cobro:** se presenta con sus pruebas si la cadena #89 → #94 se fusiona a tiempo.
+- **No es real todavía:** el saldo que ve el tutor. `saldo` autorizado (#77) tiene cambios solicitados y no hay sesión de tutor. El saldo contable interno sí está en `main`, pero solo se consulta desde las pruebas. Para presentarlo como real y autorizado hace falta una prueba por la ruta de la PWA: un tutor con vínculo vigente recibe el saldo, y una consulta sin vínculo devuelve 403 sin datos.
+- **El cobro:** si la cadena #89 → #94 se fusiona a tiempo, se muestran sus pruebas como evidencia del **núcleo** (atomicidad, idempotencia, sin sobregiro, con reglas de fixtures). El **flujo real** de cobro solo se presenta cuando se ejecute por `POST /api/pos/cobrar`, con sesión de cajero y reglas persistidas (contrato de reglas §6–7).
 - **Las pantallas:** se muestran rotuladas como simuladas.
