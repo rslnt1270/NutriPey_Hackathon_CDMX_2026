@@ -57,7 +57,7 @@ export function PanelTutor() {
     actualizarSaldo({ tipo: 'inicio', id });
     const r = await seguro(() => leerSaldo({ cooperativaId: a.cooperativaId, estudianteId: a.estudianteId }));
     actualizarSaldo({ tipo: 'fin', id, resultado: r });
-    if (r.ok && document.activeElement === botonSaldo.current) regionSaldo.current?.focus(); // el botón se va: el foco no se pierde
+    if (r.ok && id === siguienteLectura.current && document.activeElement === botonSaldo.current) regionSaldo.current?.focus(); // solo la lectura vigente
   }
 
   function elegir(a: AlumnoTutor) {
@@ -70,7 +70,7 @@ export function PanelTutor() {
   // await): nunca se pinta «acreditada» junto al saldo anterior. El saldo se relee, nunca se suma aquí.
   function aplicar(consulta: ConsultaRecarga, releerSaldo: boolean) {
     setRecarga((previa) => aplicarConsulta(previa, consulta));
-    if (releerSaldo) { setFalla(null); if (vigente.current) void refrescarSaldo(vigente.current); } // PAGADA cierra un fallo previo
+    if (releerSaldo) { setFalla(null); setError(null); if (vigente.current) void refrescarSaldo(vigente.current); } // PAGADA cierra fallos previos
   }
 
   async function cargar() {
