@@ -138,12 +138,24 @@ export function PanelTutor() {
     else if (paso.tipo === 'aplicar') aplicar(paso.consulta, paso.releerSaldo);
   }
 
+  if (!alumnos && !error) {
+    return (
+      <main className={styles.panel}>
+        <div className={styles.carga} role="status">
+          <Logo altura={64} />
+          <span className={styles.pulso} aria-hidden="true" />
+          <span>Cargando el portal del tutor…</span>
+        </div>
+      </main>
+    );
+  }
+
   if (!alumnos || !alumno) {
     return (
       <main className={styles.panel}>
         <h1 className={styles.marca}><Logo altura={46} /><span>Portal del tutor</span></h1>
         {error ? <p role="alert">{error} <button type="button" onClick={cargar}>Reintentar</button></p>
-          : alumnos ? <p>No tienes alumnos vinculados.</p> : <p>Cargando…</p>}
+          : <p>No tienes alumnos vinculados.</p>}
       </main>
     );
   }
