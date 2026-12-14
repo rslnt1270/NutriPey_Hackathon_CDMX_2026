@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useSyncExternalStore } from 'react';
-import { CLAVE, leer, reiniciar } from '@/src/lib/demo/movimientos.ts';
+import { CLAVE, almacenLocal, leer, reiniciar } from '@/src/lib/demo/movimientos.ts';
 import { Logo } from '@/src/lib/marca/logo.tsx';
 import { BASE_VIVA, CATEGORIAS, PERIODO } from '../_datos/fuente.ts';
 import styles from './reporte.module.css';
@@ -9,11 +9,12 @@ import { agregar, pesos, porcentaje } from './reporte.ts';
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 // Reporte simulado para escritorio y proyector (#152). Solo agregados, sin alumnos.
-const suscribir = (cb: () => void) => { window.addEventListener('storage', cb); window.addEventListener(EVENTO, cb); return () => { window.removeEventListener('storage', cb); window.removeEventListener(EVENTO, cb); }; };
 const EVENTO = 'nutripey-demo';
 
+const suscribir = (cb: () => void) => { window.addEventListener('storage', cb); window.addEventListener(EVENTO, cb); return () => { window.removeEventListener('storage', cb); window.removeEventListener(EVENTO, cb); }; };
+
 export function ReporteVivo() {
-  const crudo = useSyncExternalStore(suscribir, () => window.localStorage.getItem(CLAVE) ?? '[]', () => '[]');
+  const crudo = useSyncExternalStore(suscribir, () => almacenLocal().getItem(CLAVE) ?? '[]', () => '[]');
   const movimientos = useMemo(() => [...BASE_VIVA, ...leer({ getItem: () => crudo, setItem() {}, removeItem() {} })], [crudo]);
   const r = agregar(movimientos, CATEGORIAS);
   const maximo = Math.max(0, ...r.categorias.map((c) => c.centavos));
@@ -69,7 +70,7 @@ export function ReporteVivo() {
         </table>
       </section>
       <p>
-        <button type="button" className={styles.reinicio} onClick={() => { reiniciar(window.localStorage); window.dispatchEvent(new Event(EVENTO)); }}>Reiniciar demo</button>
+        <button type="button" className={styles.reinicio} onClick={() => { reiniciar(almacenLocal()); window.dispatchEvent(new Event(EVENTO)); }}>Reiniciar demo</button>
       </p>
     </main>
   );

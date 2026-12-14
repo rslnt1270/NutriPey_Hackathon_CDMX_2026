@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CLAVE, leer, registrar, reiniciar } from '../src/lib/demo/movimientos.ts';
+import { CLAVE, MAX_CENTAVOS, MAX_MOVIMIENTOS, almacenLocal, leer, registrar, reiniciar } from '../src/lib/demo/movimientos.ts';
 import { estadoInicial, movimientosDe, reducir } from '../app/(pos)/caja/logica.ts';
 import { agregar } from '../app/(escuela)/escuela/reporte.ts';
 import { BASE_VIVA, CATEGORIAS } from '../app/(escuela)/_datos/fuente.ts';
@@ -19,7 +19,7 @@ test('#155: datos corruptos o inválidos se ignoran; registrar rechaza importes 
   assert.throws(() => registrar(a, [{ tipo: 'recarga', centavos: -1 }]), RangeError);
 });
 
-test('#155: una venta aprobada y un rechazo en Caja llegan al reporte de Escuela; reiniciar vuelve a la base', () => {
+test('#155: funciones puras: una venta aprobada y un rechazo de Caja se agregan en el reporte al reporte de Escuela; reiniciar vuelve a la base', () => {
   const a = almacen();
   const venta = aplicar(estadoInicial(6_500), add('manzana'), add('manzana'), 'cobrar', 'pulsera', 'resolver');
   assert.deepEqual(movimientosDe(venta), [{ tipo: 'venta', categoria: 'Fruta', centavos: 1_400 }]);
@@ -38,4 +38,27 @@ test('#155: una venta aprobada y un rechazo en Caja llegan al reporte de Escuela
 
 test('#155: sin cobro cerrado no hay movimientos', () => {
   assert.deepEqual(movimientosDe(estadoInicial(6_500)), []);
+});
+
+test('#155: importes y listas fuera de tope se descartan, así que agregar nunca desborda', () => {
+  const a = almacen();
+  const enorme = { tipo: 'venta', categoria: 'Fruta', centavos: Number.MAX_SAFE_INTEGER - 1 };
+  a.setItem(CLAVE, JSON.stringify([enorme, enorme]));
+  assert.deepEqual(leer(a), []);
+  const tope = { tipo: 'venta', categoria: 'Fruta', centavos: MAX_CENTAVOS };
+  a.setItem(CLAVE, JSON.stringify(Array(MAX_MOVIMIENTOS).fill(tope)));
+  assert.equal(agregar([...BASE_VIVA, ...leer(a)], CATEGORIAS).ventas, MAX_MOVIMIENTOS);
+  assert.throws(() => registrar(a, [tope]), RangeError);
+  a.setItem(CLAVE, JSON.stringify([{ tipo: 'venta', categoria: 'x'.repeat(41), centavos: 1 }]));
+  assert.deepEqual(leer(a), []);
+});
+
+test('#155: con localStorage bloqueado, almacenLocal no lanza', () => {
+  const bloqueado = { get localStorage() { throw new Error('SecurityError'); } };
+  globalThis.window = bloqueado;
+  try {
+    const a = almacenLocal();
+    assert.equal(a.getItem(CLAVE), null);
+    assert.doesNotThrow(() => { a.setItem(CLAVE, '[]'); a.removeItem(CLAVE); });
+  } finally { delete globalThis.window; }
 });
