@@ -231,3 +231,57 @@ por webhook e idempotencia de extremo a extremo. No afirmar que un 5xx garantiza
 reintentos ilimitados o ausencia de pérdida; conciliación (#16) sigue pendiente.
 Las cabeceras de seguridad propuestas y la medición de latencia quedan para
 infraestructura/endurecimiento; no se cambió Caddy en este PR documental.
+
+## Evidencia de despliegue de la demo Caja y Escuela — 14 diciembre 2026 (#30)
+
+Se desplegó `main` al commit `9e7b9d7` (fusión de #156, que incluye #83, #95, #141,
+#143, #153 y #154) como **contenedor demo independiente**, sin tocar la app de
+integración, su base de datos ni el proxy de pey. Autorizado por la persona
+responsable; aprobaciones de #156 por una segunda persona y de #83/#95 por la cuenta
+del autor de las demás PR, con el alcance dicho en cada revisión.
+
+- Imagen construida localmente con Podman (`--format docker`) desde una exportación
+  limpia del commit (`git archive`), sin directorios sin versionar. No se construyó
+  en EC2. Se extrajo el `/app` standalone y se transfirió como tar por SSH.
+- SHA-256 del tar transferido, comprobado en el host antes de extraerlo:
+  `94682ff68792cf9410c3d3c6be2c8633fd4666956d98ec727bec7102eba23f6f`.
+- Directorio de solo lectura `/opt/nutripey/demo-9e7b9d7`. Contenedor
+  `nutripey-demo-9e7b9d7` sobre la imagen runtime `febf1a2aad67` (la de `d7b64bb`),
+  red `nutripey-integration_frontend`, `NUTRIPEY_MODO_DEMO=1`, sistema de archivos
+  de solo lectura, `--cap-drop ALL`, `no-new-privileges`, 256 MB, 0.6 CPU,
+  128 procesos. Sin variables de entorno de base de datos, pey ni sesión.
+- Sin migraciones ni cambios de datos. Sin respaldo nuevo: no se tocó la base.
+- Caddy del host (que difiere del `Caddyfile` del repositorio): rutas `/tutor`,
+  `/caja`, `/escuela` y `/_next/static/*` hacia el contenedor nuevo; `/api/health` y
+  `/api/webhooks/pey` siguen en `app`; el resto responde 404. Respaldo previo:
+  `/opt/nutripey/Caddyfile.antes-demo-9e7b9d7`. Se validó la configuración antes de
+  aplicarla y se recargó sin reiniciar el proxy.
+- SSH: regla temporal de entrada TCP 22 solo a la IP de quien operó, creada y
+  retirada en la misma sesión (`sgr-0bf16ad6d6ff19699`); se comprobó que la conexión
+  ya expira. La regla administrativa previa de otra IP no se modificó.
+
+Prueba de humo pública, con certificado válido y sin `-k`:
+
+```text
+GET  /api/health                  200
+GET  /tutor                       200
+GET  /caja                        200
+GET  /escuela                     200
+POST /api/webhooks/pey sin firma  401
+GET  /api/webhooks/pey            405
+GET  /api/recargas                404 (no expuesta)
+```
+
+Recorrido en navegador sobre la URL pública: una compra simulada de $8.00 en Caja
+pasó a «Aprobado» (saldo $65.00 → $57.00) y Escuela mostró $8.00 en ventas y en
+Fruta, en otra pestaña y sin recargar. «Reiniciar demo» volvió a $0.00.
+
+**Rollback.** Restaurar `Caddyfile.antes-demo-9e7b9d7` en `/opt/nutripey/Caddyfile`
+escribiendo sobre el mismo archivo (el bind mount depende del inode, no usar `mv`) y
+ejecutar `caddy reload` en el contenedor del proxy. Los contenedores
+`nutripey-demo-tutor-bdca386`, `-5c8cfcf` y `-dd7b3e5` siguen en ejecución.
+
+**No verificado:** NFC ni Android reales; una recarga real de $0.01 acreditada por
+webhook (sigue pendiente en #30); latencia. Caja y Escuela son simuladas: guardan sus
+datos solo en `localStorage` del navegador, sin ledger ni dinero. El ledger y el
+webhook siguen sin probarse de extremo a extremo.
