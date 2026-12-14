@@ -1,5 +1,6 @@
 // Lógica pura de la caja simulada (#151): total, regla de bebidas azucaradas y estados del cobro.
 import { PRODUCTOS, type Producto } from '../_datos/fuente.ts';
+import type { Movimiento } from '../../(escuela)/_datos/fuente.ts';
 
 export type Pedido = Readonly<Record<string, number>>;
 export type Fase = 'lista' | 'esperando' | 'procesando' | 'aprobado' | 'rechazado';
@@ -66,3 +67,15 @@ export function reducir(e: EstadoCaja, a: Accion): EstadoCaja {
 /** Pesos solo para mostrar: 1500 → «$15.00». */
 export const mxn = (centavos: number): string =>
   `$${Math.trunc(centavos / 100).toLocaleString('es-MX')}.${String(centavos % 100).padStart(2, '0')}`;
+
+/** Lo que Escuela debe ver al cerrarse un cobro: una venta por categoría si se aprobó, o un rechazo sin importe. */
+export function movimientosDe(e: EstadoCaja): Movimiento[] {
+  if (e.fase === 'rechazado') return [{ tipo: 'rechazo', motivo: e.rechazo ? 'Sin bebidas azucaradas' : 'Saldo insuficiente', centavos: 0 }];
+  if (e.fase !== 'aprobado') return [];
+  const por = new Map<string, number>();
+  for (const [id, n] of Object.entries(e.pedido)) {
+    const p = porId(id);
+    if (p) por.set(p.categoria, (por.get(p.categoria) ?? 0) + p.precioCentavos * n);
+  }
+  return [...por].map(([categoria, centavos]) => ({ tipo: 'venta' as const, categoria, centavos }));
+}

@@ -2,7 +2,8 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { Logo } from '@/src/lib/marca/logo.tsx';
 import { ALUMNO_DEMO, PRODUCTOS } from '../_datos/fuente.ts';
-import { comprobanteActual, estadoInicial, mxn, reducir, totalCentavos } from './logica.ts';
+import { registrar } from '@/src/lib/demo/movimientos.ts';
+import { comprobanteActual, estadoInicial, movimientosDe, mxn, reducir, totalCentavos } from './logica.ts';
 import styles from './caja.module.css';
 
 const ESPERA_MS = 700;
@@ -16,6 +17,12 @@ export function Caja() {
   const estadoRef = useRef<HTMLDivElement>(null);
 
   // El botón enfocado cambia o desaparece al avanzar de fase: el foco pasa al siguiente control, o al estado si no hay.
+  // Un cobro cerrado (aprobado o rechazado) se refleja en el reporte de Escuela, solo en este navegador.
+  useEffect(() => {
+    const nuevos = movimientosDe(e);
+    if (nuevos.length) registrar(window.localStorage, nuevos);
+  }, [e.fase, e.llave]);
+
   const montado = useRef(false);
   useEffect(() => {
     if (!montado.current) { montado.current = true; return; }

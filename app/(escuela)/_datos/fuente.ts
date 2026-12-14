@@ -13,3 +13,6 @@ export const MOVIMIENTOS_DEMO: readonly Movimiento[] = [
   { tipo: 'rechazo', motivo: 'Sin bebidas azucaradas', centavos: 0 },
   { tipo: 'recarga', centavos: 2_000 },
 ];
+
+/** Punto de partida de la demo en vivo: solo la recarga simulada; las ventas llegan desde Caja. */
+export const BASE_VIVA: readonly Movimiento[] = [{ tipo: 'recarga', centavos: 2_000 }];
