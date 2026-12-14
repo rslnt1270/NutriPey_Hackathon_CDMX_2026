@@ -2,7 +2,12 @@ import type { Metadata } from 'next';
 import { demoHabilitada } from '../_datos/fuente.ts';
 import { PanelTutor } from './panel.tsx';
 
-export const metadata: Metadata = { title: 'NutriPey · Tutor' };
+import brote from './brote.png';
+
+export const metadata: Metadata = {
+  title: 'NutriPey · Tutor',
+  icons: { icon: { url: brote.src, type: 'image/png', sizes: '64x64' } },
+};
 export const dynamic = 'force-dynamic';
 
 // Los datos se cargan desde el panel con una acción de servidor: así la sesión demo (cookie) se
