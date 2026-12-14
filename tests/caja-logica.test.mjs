@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cobrarSimulado, estadoInicial, evaluarRegla, mxn, reducir, totalCentavos } from '../app/(pos)/caja/logica.ts';
+import { cobrarSimulado, comprobanteActual, estadoInicial, evaluarRegla, mxn, reducir, totalCentavos } from '../app/(pos)/caja/logica.ts';
 import { ALUMNO_DEMO, PRODUCTOS } from '../app/(pos)/_datos/fuente.ts';
 
 const aplicar = (e, ...acciones) => acciones.reduce((s, a) => reducir(s, typeof a === 'string' ? { tipo: a } : a), e);
@@ -53,4 +53,24 @@ test('no se edita el pedido mientras se cobra; formato a pesos solo al mostrar',
   assert.deepEqual(e.pedido, { manzana: 1 });
   assert.equal(mxn(1_500), '$15.00');
   assert.equal(mxn(5), '$0.05');
+});
+
+test('repetir la llave de la primera venta muestra su comprobante, no el de la segunda', () => {
+  let e = aplicar(inicio(), add('manzana'), 'cobrar', 'pulsera', 'resolver', 'nuevo', add('agua'), 'cobrar', 'pulsera', 'resolver');
+  assert.equal(e.comprobantes.length, 2);
+  const [primera, segunda] = e.comprobantes;
+  assert.equal(comprobanteActual(e).llave, segunda.llave);
+  const repetida = cobrarSimulado({ ...e, llave: primera.llave }, primera.llave);
+  assert.equal(repetida.saldoCentavos, e.saldoCentavos);
+  assert.equal(repetida.comprobantes.length, 2);
+  assert.deepEqual(comprobanteActual(repetida), primera);
+});
+
+test('rechazo por saldo: no hay cobro posible hasta editar el pedido, y editar vuelve a «lista»', () => {
+  let e = aplicar(estadoInicial(500), add('manzana'), 'cobrar', 'pulsera', 'resolver');
+  assert.equal(e.fase, 'rechazado');
+  assert.equal(e.rechazo, null);
+  assert.equal(reducir(e, { tipo: 'cobrar' }), e); // pulsar «cobrar» en rechazado no hace nada: la interfaz no lo ofrece
+  e = aplicar(e, { tipo: 'quitar', id: 'manzana' });
+  assert.equal(e.fase, 'lista');
 });

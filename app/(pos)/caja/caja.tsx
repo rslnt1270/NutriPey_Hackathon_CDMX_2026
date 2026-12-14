@@ -1,8 +1,8 @@
 'use client';
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { Logo } from '@/src/lib/marca/logo.tsx';
 import { ALUMNO_DEMO, PRODUCTOS } from '../_datos/fuente.ts';
-import { estadoInicial, mxn, reducir, totalCentavos } from './logica.ts';
+import { comprobanteActual, estadoInicial, mxn, reducir, totalCentavos } from './logica.ts';
 import styles from './caja.module.css';
 
 const ESPERA_MS = 700;
@@ -11,7 +11,17 @@ export function Caja() {
   const [e, enviar] = useReducer(reducir, ALUMNO_DEMO.saldoCentavos, estadoInicial);
   const total = totalCentavos(e.pedido);
   const lineas = PRODUCTOS.filter((p) => e.pedido[p.id]);
-  const ultimo = e.comprobantes.at(-1);
+  const ultimo = comprobanteActual(e);
+  const cobroRef = useRef<HTMLDivElement>(null);
+  const estadoRef = useRef<HTMLDivElement>(null);
+
+  // El botón enfocado cambia o desaparece al avanzar de fase: el foco pasa al siguiente control, o al estado si no hay.
+  const montado = useRef(false);
+  useEffect(() => {
+    if (!montado.current) { montado.current = true; return; }
+    const boton = cobroRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    (boton ?? estadoRef.current)?.focus();
+  }, [e.fase]);
 
   useEffect(() => {
     if (e.fase !== 'procesando') return;
@@ -57,20 +67,21 @@ export function Caja() {
 
       <footer className={styles.cobro}>
         <p className={styles.total}>Total <strong>{mxn(total)}</strong></p>
-        <div role="status" aria-live="polite">
+        <div role="status" aria-live="polite" tabIndex={-1} ref={estadoRef}>
           {e.fase === 'esperando' && <p>Esperando pulsera…</p>}
           {e.fase === 'procesando' && <p>Procesando cobro…</p>}
           {e.fase === 'aprobado' && ultimo && <p className={styles.ok}>✓ Aprobado · cobrado {mxn(ultimo.totalCentavos)} · saldo {mxn(ultimo.saldoFinalCentavos)} · comprobante {ultimo.llave}</p>}
         </div>
         {e.fase === 'rechazado' && (
           <p role="alert" className={styles.no}>
-            ✕ Rechazado: {e.rechazo ? 'regla «sin bebidas azucaradas». No se cobró nada. Retira el producto señalado y reintenta.' : 'saldo insuficiente o pedido vacío. No se cobró nada.'}
+            ✕ Rechazado: {e.rechazo ? 'regla «sin bebidas azucaradas». No se cobró nada. Retira el producto señalado para cobrar de nuevo.' : 'saldo insuficiente o pedido vacío. No se cobró nada. Ajusta el pedido para cobrar de nuevo.'}
           </p>
         )}
+        <div ref={cobroRef} className={styles.acciones}>
         {e.fase === 'lista' && <button type="button" className={styles.primario} disabled={total === 0} onClick={() => enviar({ tipo: 'cobrar' })}>Cobrar {mxn(total)}</button>}
-        {e.fase === 'rechazado' && <button type="button" className={styles.primario} disabled={total === 0 || e.rechazo !== null} onClick={() => enviar({ tipo: 'cobrar' })}>Reintentar cobro</button>}
         {e.fase === 'esperando' && <button type="button" className={styles.primario} onClick={() => enviar({ tipo: 'pulsera' })}>Acercar pulsera (simulado)</button>}
         {e.fase === 'aprobado' && <button type="button" className={styles.primario} onClick={() => enviar({ tipo: 'nuevo' })}>Nuevo pedido</button>}
+        </div>
       </footer>
     </main>
   );

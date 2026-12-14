@@ -21,5 +21,6 @@
 .ok { color: #166534; border-color: #166534; }
 .no { color: #9b2c1f; border-color: #9b2c1f; }
 .cobro p { margin: 0; }
-.caja :focus-visible { outline: 3px solid #f97316; outline-offset: 3px; }
+.caja :focus-visible { outline: 3px solid #c2410c; outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) { .caja button { transition: transform .1s; } .caja button:active { transform: scale(.97); } }
+.acciones { display: grid; }

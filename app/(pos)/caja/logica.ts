@@ -37,6 +37,10 @@ export function cobrarSimulado(e: EstadoCaja, llave: string): EstadoCaja {
     comprobantes: [...e.comprobantes, { llave, totalCentavos: total, saldoFinalCentavos }] };
 }
 
+/** Comprobante de la llave en curso (no el último guardado): repetir una llave anterior muestra el suyo. */
+export const comprobanteActual = (e: EstadoCaja): Comprobante | undefined =>
+  e.comprobantes.find((c) => c.llave === e.llave);
+
 export const estadoInicial = (saldoCentavos: number): EstadoCaja =>
   ({ saldoCentavos, pedido: {}, fase: 'lista', llave: null, rechazo: null, comprobantes: [], siguiente: 1 });
 
