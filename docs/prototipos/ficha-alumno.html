@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es-MX">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NutriPey · Caja de la cooperativa</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#211d19; background:#f6f5f2; font:1rem/1.5 system-ui,sans-serif }
+main { width:min(100%,40rem); margin:auto; padding:1.25rem }
+header { display:flex; align-items:center; justify-content:space-between; border-bottom:2px solid; padding-bottom:.75rem }
+header strong { font-size:1.7rem; letter-spacing:-.07em }
+em { color:#b43e0a; font-style:normal }
+h1 { margin:1.5rem 0 .3rem; line-height:1.1 }
+h2 { font-size:1.2rem }
+section,form { background:white; padding:1.25rem; border-radius:1rem; margin:1rem 0 }
+label, input { display:block }
+input,button { font:inherit; border:1px solid #746c64; border-radius:.6rem; padding:.65rem; min-height:44px }
+input { margin:.2rem 0 .85rem; width:100% }
+button { background:#fff; cursor:pointer }
+.primary { background:#211d19; color:white; width:100%; font-weight:700 }
+.row { display:flex; justify-content:space-between; align-items:center; gap:.4rem; padding:.65rem 0; border-bottom:1px solid #ddd }
+.controls { display:flex; align-items:center; gap:.6rem }
+.controls button { min-width:44px }
+button:disabled { opacity:.45 }
+:focus-visible { outline:3px solid #b43e0a; outline-offset:2px }
+#message { font-weight:650 }
+details { margin-top:1rem }
+</style>
+<main>
+<header><strong>nutri<em>pey</em></strong><span>Caja de la cooperativa</span></header>
+<h1>Compra sin pulsera</h1>
+<p>Práctica con alumnos y saldos ficticios. Los cambios duran hasta cerrar o recargar esta página.</p>
+<form id="lookup">
+<h2>Identificar al alumno</h2>
+<label>Matrícula <input id="student" required autocomplete="off" maxlength="16" placeholder="Ej. NP-031"></label>
+<label>PIN del alumno <input id="pin" required type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"></label>
+<button class="primary">Abrir ficha</button>
+<details><summary>Datos para practicar</summary><p>NP-031 · PIN 2468 · saldo $45.00<br>NP-032 · PIN 3579 · saldo $8.00</p></details>
+</form>
+<section id="card" hidden>
+<h2 id="identity"></h2>
+<p>Saldo disponible <strong id="balance"></strong></p>
+<button id="change">Cambiar de alumno</button>
+<h2>Catálogo</h2><div id="products"></div>
+<div class="row"><strong>Total</strong><strong id="total"></strong></div>
+<button class="primary" id="review">Revisar compra</button>
+</section>
+<section id="confirmation" hidden>
+<h2>Confirmar compra</h2><p id="summary"></p><ul id="lines"></ul>
+<button class="primary" id="charge">Confirmar cargo simulado</button>
+<button id="back">Editar selección</button>
+</section>
+<p role="status" id="message"></p>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const money = cents => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(cents / 100);
+const students = new Map([
+  ['NP-031',{label:'A.R. · 3° B · NP-031',pin:'2468',balance:4500}],
+  ['NP-032',{label:'M.R. · 1° A · NP-032',pin:'3579',balance:800}]
+]);
+const products = [{name:'Agua natural',price:800},{name:'Mandarina',price:700},{name:'Pepino con limón',price:1200}];
+let active, quantities, attempts = 0;
+function identify() {
+  active = null;
+  quantities = products.map(() => 0);
+  el('lookup').reset();
+  el('lookup').hidden = false;
+  el('card').hidden = el('confirmation').hidden = true;
+  el('identity').textContent = el('summary').textContent = '';
+  el('lines').replaceChildren();
+  el('student').focus();
+}
+function total() { return products.reduce((sum,p,i) => sum + quantities[i]*p.price,0); }
+function update() {
+  products.forEach((p,i) => {
+    el('count'+i).textContent = quantities[i];
+    el('less'+i).disabled = quantities[i] === 0;
+    el('more'+i).disabled = quantities[i] >= 99;
+  });
+  el('balance').textContent = money(active.balance);
+  el('total').textContent = money(total());
+  el('review').disabled = total() === 0;
+  el('message').textContent = '';
+}
+products.forEach((p,i) => {
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = '<span>'+p.name+'<br>'+money(p.price)+'</span><div class="controls"><button id="less'+i+'" aria-label="Quitar '+p.name+'">−</button><span id="count'+i+'"></span><button id="more'+i+'" aria-label="Agregar '+p.name+'">+</button></div>';
+  el('products').append(row);
+  el('less'+i).onclick = () => { quantities[i]--; update(); };
+  el('more'+i).onclick = () => { quantities[i]++; update(); };
+});
+el('lookup').onsubmit = event => {
+  event.preventDefault();
+  if (attempts >= 3) return;
+  const student = students.get(el('student').value.trim().toUpperCase());
+  const pin = el('pin').value;
+  el('pin').value = '';
+  if (!student || student.pin !== pin) {
+    attempts++;
+    el('message').textContent = attempts >= 3 ? 'Práctica bloqueada tras tres intentos. Recarga la página para reiniciar.' : 'Revisa la matrícula y el PIN.';
+    return;
+  }
+  attempts = 0;
+  active = student;
+  el('identity').textContent = active.label;
+  el('lookup').hidden = true;
+  el('card').hidden = false;
+  update();
+};
+el('change').onclick = () => { identify(); el('message').textContent = ''; };
+el('review').onclick = () => {
+  if (total() > active.balance) { el('message').textContent = 'Saldo insuficiente. Ajusta los productos.'; return; }
+  el('summary').textContent = active.label+' · Total '+money(total())+' · Saldo después de la compra '+money(active.balance-total());
+  el('lines').replaceChildren();
+  products.forEach((p,i) => {
+    if (!quantities[i]) return;
+    const line = document.createElement('li');
+    line.textContent = quantities[i]+' × '+p.name+' · '+money(quantities[i]*p.price);
+    el('lines').append(line);
+  });
+  el('card').hidden = true;
+  el('confirmation').hidden = false;
+  el('back').focus();
+};
+el('back').onclick = () => { el('confirmation').hidden = true; el('card').hidden = false; el('review').focus(); };
+el('charge').onclick = () => {
+  if (!active || el('confirmation').hidden) return;
+  const amount = total();
+  active.balance -= amount;
+  const receipt = 'Compra simulada de '+money(amount)+' registrada para '+active.label+'. Saldo restante '+money(active.balance)+'.';
+  identify();
+  el('message').textContent = receipt;
+};
+identify();
+</script>
+</html>
