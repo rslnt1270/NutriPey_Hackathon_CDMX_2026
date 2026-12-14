@@ -13,7 +13,7 @@
 .cifras article { padding: 1.25rem 1.5rem; border: 2px solid #111; border-radius: 1.25rem; background: #fff; }
 .cifras article.principal { background: #c2410c; border-color: #c2410c; color: #fff; }
 .cifras p { margin: 0; }
-.cifras strong { display: block; font-size: clamp(3rem, 7vw, 5.25rem); font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
+.cifras strong { display: block; overflow-wrap: anywhere; font-size: clamp(3rem, 7vw, 5.25rem); font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
 .categorias { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 2rem; align-items: start; }
 .barras { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
 .barras li { display: grid; grid-template-columns: minmax(4.5rem, 7rem) minmax(3rem, 1fr) minmax(4.5rem, 6.5rem); align-items: center; gap: .5rem 1rem; overflow-wrap: anywhere; }

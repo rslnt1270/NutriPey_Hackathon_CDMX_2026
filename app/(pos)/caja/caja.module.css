@@ -24,3 +24,4 @@
 .caja :focus-visible { outline: 3px solid #c2410c; outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) { .caja button { transition: transform .1s; } .caja button:active { transform: scale(.97); } }
 .acciones { display: grid; }
+:global(html):has(.caja) { scroll-padding-bottom: 9rem; }

@@ -15,6 +15,7 @@ export function Caja() {
   const ultimo = comprobanteActual(e);
   const cobroRef = useRef<HTMLDivElement>(null);
   const estadoRef = useRef<HTMLDivElement>(null);
+  const alertaRef = useRef<HTMLParagraphElement>(null);
 
   // Un cobro cerrado (aprobado o rechazado) se refleja en el reporte de Escuela, solo en este navegador.
   useEffect(() => {
@@ -27,7 +28,7 @@ export function Caja() {
   useEffect(() => {
     if (!montado.current) { montado.current = true; return; }
     const boton = cobroRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-    (boton ?? estadoRef.current)?.focus();
+    (boton ?? alertaRef.current ?? estadoRef.current)?.focus();
   }, [e.fase]);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function Caja() {
           {e.fase === 'aprobado' && ultimo && <p className={styles.ok}>✓ Aprobado · cobrado {mxn(ultimo.totalCentavos)} · saldo {mxn(ultimo.saldoFinalCentavos)} · comprobante {ultimo.llave}</p>}
         </div>
         {e.fase === 'rechazado' && (
-          <p role="alert" className={styles.no}>
+          <p role="alert" tabIndex={-1} ref={alertaRef} className={styles.no}>
             ✕ Rechazado: {e.rechazo ? 'regla «sin bebidas azucaradas». No se cobró nada. Retira el producto señalado para cobrar de nuevo.' : 'saldo insuficiente o pedido vacío. No se cobró nada. Ajusta el pedido para cobrar de nuevo.'}
           </p>
         )}
