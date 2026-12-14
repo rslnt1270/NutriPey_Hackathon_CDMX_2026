@@ -1,5 +1,6 @@
 'use client';
 import styles from './panel.module.css';
+import { Logo } from '@/src/lib/marca/logo.tsx';
 // Pantalla del tutor (#14): saldo del alumno y recarga CoDi QR.
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
@@ -140,7 +141,7 @@ export function PanelTutor() {
   if (!alumnos || !alumno) {
     return (
       <main className={styles.panel}>
-        <h1 className={styles.marca}>NutriPey <span>Portal del tutor</span></h1>
+        <h1 className={styles.marca}><Logo altura={46} /><span>Portal del tutor</span></h1>
         {error ? <p role="alert">{error} <button type="button" onClick={cargar}>Reintentar</button></p>
           : alumnos ? <p>No tienes alumnos vinculados.</p> : <p>Cargando…</p>}
       </main>
@@ -149,7 +150,7 @@ export function PanelTutor() {
 
   return (
     <main className={styles.panel}>
-      <h1 className={styles.marca}>NutriPey <span>Portal del tutor</span></h1>
+      <h1 className={styles.marca}><Logo altura={46} /><span>Portal del tutor</span></h1>
       {simulada && <p role="note">Modo demo: datos y pagos simulados.</p>}
 
       <label>Alumno{' '}
@@ -180,11 +181,11 @@ export function PanelTutor() {
         <div role="group" aria-label="Monto">
           {MONTOS_CENTAVOS.map((c) => (
             <button key={c} type="button" aria-pressed={c === monto} onClick={() => setMonto(c)}
-              style={{ fontWeight: c === monto ? 700 : 400 }}>{mxn(c)}</button>
+              >{mxn(c)}</button>
           ))}
         </div>
         <p><button type="button" onClick={generar} disabled={ocupado || (pendiente && !falla)}>Generar QR de {mxn(monto)}</button></p>
-        {error && <p role="alert" style={{ color: '#b3261e' }}>{error}</p>}
+        {error && <p role="alert" style={{ color: '#9b2c1f', fontWeight: 700 }}>{error}</p>}
 
         {/* Región viva montada desde el inicio: solo anuncia cambios de estado, nunca el contador. */}
         <p role="status" aria-live="polite">
