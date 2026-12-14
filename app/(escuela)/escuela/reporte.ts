@@ -15,6 +15,9 @@ function entero(n: number): number {
   return n;
 }
 
+/** Suma con la misma garantía que cada importe: un acumulado fuera de rango falla aquí, no al formatear. */
+const sumar = (a: number, b: number): number => entero(a + b);
+
 /** Suma por tipo. Un rechazo nunca suma dinero. Categorías: mayor monto primero, empate por nombre. */
 export function agregar(movimientos: readonly Movimiento[], categorias: readonly string[]): Reporte {
   const por = new Map<string, Fila>(categorias.map((c) => [c, { categoria: c, ventas: 0, centavos: 0 }]));
@@ -22,10 +25,10 @@ export function agregar(movimientos: readonly Movimiento[], categorias: readonly
   for (const m of movimientos) {
     if (m.tipo === 'rechazo') { r.rechazos += 1; continue; }
     const c = entero(m.centavos);
-    if (m.tipo === 'recarga') { r.recargasCentavos += c; r.recargas += 1; continue; }
-    r.ventasCentavos += c; r.ventas += 1;
+    if (m.tipo === 'recarga') { r.recargasCentavos = sumar(r.recargasCentavos, c); r.recargas += 1; continue; }
+    r.ventasCentavos = sumar(r.ventasCentavos, c); r.ventas += 1;
     const f = por.get(m.categoria) ?? { categoria: m.categoria, ventas: 0, centavos: 0 };
-    f.ventas += 1; f.centavos += c; por.set(m.categoria, f);
+    f.ventas += 1; f.centavos = sumar(f.centavos, c); por.set(m.categoria, f);
   }
   r.categorias = [...por.values()].sort((a, b) => b.centavos - a.centavos || a.categoria.localeCompare(b.categoria, 'es'));
   return r;

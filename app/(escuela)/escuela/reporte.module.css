@@ -14,9 +14,9 @@
 .cifras article.principal { background: #c2410c; border-color: #c2410c; color: #fff; }
 .cifras p { margin: 0; }
 .cifras strong { display: block; font-size: clamp(3rem, 7vw, 5.25rem); font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
-.categorias { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 2rem; align-items: start; }
+.categorias { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 2rem; align-items: start; }
 .barras { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
-.barras li { display: grid; grid-template-columns: 7rem 1fr 6.5rem; align-items: center; gap: 1rem; }
+.barras li { display: grid; grid-template-columns: minmax(4.5rem, 7rem) minmax(3rem, 1fr) minmax(4.5rem, 6.5rem); align-items: center; gap: .5rem 1rem; overflow-wrap: anywhere; }
 .barras svg { width: 100%; height: 2rem; border: 2px solid #111; border-radius: .5rem; box-sizing: border-box; }
 .barras b { text-align: right; font-size: 1.375rem; }
 .categorias table { width: 100%; border-collapse: collapse; border: 2px solid #111; font-size: 1.125rem; }
@@ -24,5 +24,5 @@
 .categorias th, .categorias td { padding: .5rem .75rem; text-align: right; border-top: 1px solid #111; }
 .categorias th[scope=col]:first-child, .categorias th[scope=row] { text-align: left; }
 .categorias thead th { background: #ffedd5; border-top: 0; }
-.reporte :focus-visible { outline: 3px solid #f97316; outline-offset: 3px; }
+.reporte :focus-visible { outline: 3px solid #c2410c; outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .reporte * { transition: none !important; animation: none !important; } }

@@ -33,3 +33,10 @@ test('formato de pesos y porcentaje; centavos inválidos se rechazan', () => {
     assert.throws(() => agregar([{ tipo: 'recarga', centavos: malo }], []), RangeError);
   }
 });
+
+test('dos importes válidos cuyo acumulado excede el entero seguro fallan al agregar, no al formatear', () => {
+  const mitad = Number.MAX_SAFE_INTEGER - 1;
+  for (const mov of [{ tipo: 'recarga', centavos: mitad }, { tipo: 'venta', categoria: 'Fruta', centavos: mitad }]) {
+    assert.throws(() => agregar([mov, mov], ['Fruta']), RangeError);
+  }
+});
