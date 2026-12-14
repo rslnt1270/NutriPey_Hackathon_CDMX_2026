@@ -25,7 +25,8 @@
 .recarga > p:last-child, .recarga > p:has(+ p:empty) { margin-bottom: 0; }
 .recarga [role=status]:empty { margin: 0; }
 .panel button:disabled { opacity: .55; cursor: default; }
-.panel :focus-visible { outline: 3px solid #f97316; outline-offset: 3px; }
+.panel :focus-visible { outline: 3px solid #c2410c; outline-offset: 3px; }
+.saldo :focus-visible { outline-color: #fff; }
 
 .carga {
   min-height: min(65svh, 28rem);
