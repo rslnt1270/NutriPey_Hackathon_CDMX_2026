@@ -32,13 +32,13 @@ La demo está en `https://api.nutripey.y4ga.app` (`main` `9e7b9d7`, desplegada e
 
 | Req. | Qué pide | Estado | Dónde | Falta para la entrega |
 | :--- | :--- | :--- | :--- | :--- |
-| RF-01 | Recarga CoDi por QR | ✅ backend · ✅ 🧪 pantalla en `main` | #74 (#8) · fuente simulada #83 · pantalla #95 (#14), vista móvil #141 | La pantalla usa una fuente simulada (`NUTRIPEY_MODO_DEMO=1`) porque todavía no hay sesión de tutor. El #110 genera la imagen en el dispositivo usando #98. Una captura móvil del flujo simulado se decodificó al texto original. #101 corrige la lectura de saldo posterior a la acreditación. No hay monto personalizado. |
+| RF-01 | Recarga CoDi por QR | ✅ backend · ✅ 🧪 pantalla en `main` | #74 (#8) · fuente simulada #83 · pantalla #95 (#14), vista móvil #141 | La pantalla usa una fuente simulada (`NUTRIPEY_MODO_DEMO=1`) porque todavía no hay sesión de tutor. En `main` el QR se muestra como texto. La imagen escaneable está en #110, que usa la dependencia de #98; ninguno de los dos está fusionado. En la rama de #110, una captura móvil del flujo simulado se decodificó al texto original. #101 (en `main`) corrige la lectura de saldo posterior a la acreditación. No hay monto personalizado. |
 | RF-02 | Recarga CoDi por push | ⛔ | #24 | Sin PR. |
 | RF-03 | Webhook verificado | ✅ | #73 (#9) | — |
 | RF-04 | Acreditación única | ✅ | #70, #72, #73 | — |
 | RF-05 | Pago sin recarga a revisión | ✅ base · 🟡 bandeja | #62 · #78 (#75, cambios solicitados) | El escritor compatible #114 precede a la migración #78. Las 36 pruebas de regresión pasaron; falta revisión del último commit. |
 | RF-06 | Conciliación | 🟡 | #81, #88 (#16) | #103 corrige la paginación y #107 aísla los errores por cuenta. El #126 reanuda el recorrido con el cursor de #113 y los permisos de #118. Falta completar la revisión y la promoción. |
-| RF-07 | Estado de la recarga en pantalla | ✅ 🧪 base en `main` · 🟡 vencimiento local | #83, #95 (#14) | Consulta periódica sobre la fuente simulada. En #110 el vencimiento local retira el QR y el botón de pago simulado, permite generar otro y mantiene la consulta de la recarga vigente. |
+| RF-07 | Estado de la recarga en pantalla | ✅ 🧪 base en `main` · 🟡 vencimiento local | #83, #95 (#14) | Consulta periódica sobre la fuente simulada. En #110, aún sin fusionar, el vencimiento local retira el QR y el botón de pago simulado, permite generar otro y mantiene la consulta de la recarga vigente. |
 | RF-08 | Recarga en efectivo | ⛔ | #25 | Sin PR. |
 | RF-09 | Lectura NFC (`NDEFReader`) | ⛔ | #14, #17 | El formato de la credencial (token NDEF) se define en #89. La Caja simulada (#153) tiene un botón «Acercar pulsera (simulado)» que no lee NFC. |
 | RF-10 | Alternativas a NFC: abrir la URL NDEF con el lector nativo, código QR de la credencial, o matrícula más PIN con límite de intentos | ⛔ | #14 | Ninguno de los tres caminos está implementado. |
