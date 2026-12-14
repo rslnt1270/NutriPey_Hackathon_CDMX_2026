@@ -1,0 +1,26 @@
+/* Caja simulada (#151). Texto mínimo 15 px, botones de 56 px o más. */
+:global(body):has(.caja) { margin: 0; background: #fff; }
+.caja { box-sizing: border-box; max-width: 28rem; min-height: 100dvh; margin: auto; padding: 1rem 1rem 0; color: #111; font: 600 1.0625rem/1.45 'DM Sans', system-ui, sans-serif; display: flex; flex-direction: column; gap: .5rem; }
+.marca { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.marca p { margin: 0; padding: .35rem .6rem; background: #ffedd5; border-left: 4px solid #c2410c; color: #111; font-size: .95rem; font-weight: 700; }
+.alumno { margin: 0; color: #3f3f3f; }
+.caja h2 { margin: .5rem 0; font-size: 1.1rem; font-weight: 800; }
+.productos, .pedido { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.productos { grid-template-columns: 1fr 1fr; }
+.caja button { min-height: 56px; border-radius: .8rem; font: inherit; font-weight: 800; cursor: pointer; border: 2px solid #111; background: #fff; color: #111; padding: .5rem .8rem; }
+.productos button { width: 100%; display: flex; flex-direction: column; align-items: flex-start; }
+.productos span { color: #3f3f3f; font-variant-numeric: tabular-nums; }
+.pedido li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: .6rem; padding: .25rem .6rem; border: 2px solid #e5e5e5; border-radius: .8rem; }
+.pedido .señalado { border-color: #9b2c1f; background: #ffedd5; }
+.cobro { position: sticky; bottom: 0; margin-top: auto; background: #fff; border-top: 3px solid #111; padding: .75rem 0 1rem; display: grid; gap: .5rem; }
+.total { margin: 0; display: flex; justify-content: space-between; }
+.total strong { font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.caja .primario { background: #c2410c; color: #fff; border-color: #c2410c; width: 100%; }
+.caja button:disabled { opacity: .55; cursor: default; }
+.ok, .no { margin: 0; padding: .6rem .8rem; border-radius: .8rem; border: 2px solid; }
+.ok { color: #166534; border-color: #166534; }
+.no { color: #9b2c1f; border-color: #9b2c1f; }
+.cobro p { margin: 0; }
+.caja :focus-visible { outline: 3px solid #c2410c; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) { .caja button { transition: transform .1s; } .caja button:active { transform: scale(.97); } }
+.acciones { display: grid; }
