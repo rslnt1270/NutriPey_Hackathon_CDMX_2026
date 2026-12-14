@@ -24,7 +24,7 @@ D1: monolito Next.js con PostgreSQL, decidido el 15 noviembre. Los carriles deli
 | Carril | Rutas | Contenido |
 | :--- | :--- | :--- |
 | **Pagos** | `src/server/ledger/`, `src/server/pey/`, `app/api/webhooks/`, `app/api/recargas/`, `app/api/cron/`, `db/` | Ledger, integración pey, webhook, conciliador, historial autorizado, migraciones. |
-| **Campus** | `app/(pos)/`, `app/(tutor)/`, `app/(escuela)/`, `app/api/pos/`, `src/server/reglas/`, `src/server/catalogo/`, `src/lib/nfc/` | POS, Web NFC, catálogo SEP, reglas del tutor, reportes, UI. |
+| **Campus** | `app/(pos)/`, `app/(tutor)/`, `app/(escuela)/`, `app/api/pos/`, `src/server/reglas/`, `src/server/catalogo/`, `src/lib/nfc/`, `src/lib/marca/`, `src/lib/demo/` | POS, Web NFC, catálogo SEP, reglas del tutor, reportes, UI, marca y simulación de la demo. |
 | **Compartido** | `Dockerfile`, `.dockerignore`, `compose*.yaml`, `package.json`, lockfile, `db/migrations/`, `src/server/ledger/index.ts`, `docs/contratos/`, `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.github/` | Solo se cambia en un PR dedicado, pequeño, que se fusiona antes que el resto. |
 
 `README.md` y `docs/` (salvo contratos) pueden actualizarse en el PR funcional del issue. `infrastructure/` y `automation/` pertenecen a tareas de infraestructura/automatización con rutas explícitas y PR dedicado; se fusionan antes de sus dependientes, no antes de todo el proyecto. #13 y #22 están cerrados como not planned tras retirar la mensajería externa; no implementar su alcance anterior. #11/#23/#30 usan sus rutas de infraestructura.
