@@ -6,15 +6,21 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export const COOKIE_REAL = 'nutripey_real';
 export const VIGENCIA_ACCESO_REAL_MS = 6 * 60 * 60_000;
-/** Un secreto o una credencial más corta que esto se trata como no configurada. */
+/** Un secreto de sesión más corto que esto se trata como no configurado. */
 export const MIN_LONGITUD_SECRETO = 16;
+/**
+ * La credencial de prueba debe ser aleatoria y larga (32 caracteres ≈ 190 bits con base64url): con
+ * esa entropía adivinarla es inviable aunque se pruebe sin límite, y por eso se comprueba antes que
+ * el contador de fallos. Una más corta se trata como no configurada y el modo real no existe.
+ */
+export const MIN_LONGITUD_CREDENCIAL = 32;
 
 const iguales = (a: string, b: string) =>
   timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 
 /** La credencial recibida coincide con la esperada. Compara hashes: no filtra la longitud ni el prefijo. */
 export function credencialCorrecta(esperada: string | undefined, recibida: unknown): boolean {
-  if (!esperada || esperada.length < MIN_LONGITUD_SECRETO) return false;
+  if (!esperada || esperada.length < MIN_LONGITUD_CREDENCIAL) return false;
   return typeof recibida === 'string' && recibida.length <= 200 && iguales(esperada, recibida);
 }
 

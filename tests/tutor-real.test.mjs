@@ -15,7 +15,7 @@ import { crearRecargasQr } from '../src/server/pey/recargas.ts';
 
 // #164: modo real del tutor. Nunca se llama a la API real de pey: fetch simulado.
 const SECRETO = 'secreto-de-sesion-de-prueba-0123456789';
-const TOKEN = 'credencial-de-prueba-0123456789';
+const TOKEN = 'credencial-de-prueba-0123456789-abcdef';
 const T0 = Date.parse('2026-12-15T15:00:00Z');
 
 test('MONTO_REAL_CENTAVOS es $0.01', () => assert.equal(MONTO_REAL_CENTAVOS, 1));
@@ -30,6 +30,9 @@ test('credencial: solo la exacta; sin configurar o demasiado corta nunca pasa', 
   assert.equal(credencialCorrecta(TOKEN, 'x'.repeat(5000)), false);
   assert.equal(credencialCorrecta(undefined, 'cualquiera-de-16-o-mas'), false);
   assert.equal(credencialCorrecta('corta', 'corta'), false, 'una credencial corta se trata como no configurada');
+  const de31 = 'x'.repeat(31), de32 = 'x'.repeat(32);
+  assert.equal(credencialCorrecta(de31, de31), false, 'menos de 32 caracteres: el modo real no existe');
+  assert.equal(credencialCorrecta(de32, de32), true, '32 caracteres es el mínimo');
 });
 
 test('cookie de acceso: vigente, expira, y no se puede falsificar ni reutilizar con otro secreto', () => {

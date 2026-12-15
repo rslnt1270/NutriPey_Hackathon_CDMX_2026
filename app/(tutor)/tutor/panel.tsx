@@ -143,7 +143,7 @@ export function PanelTutor() {
     e.preventDefault();
     setErrorAcceso(null);
     const r = await seguro(() => activarModoReal(credencial));
-    if (!r.ok) { setErrorAcceso(r.error === 'NO_AUTORIZADO' ? mensaje('CREDENCIAL') : mensaje(r.error)); return; }
+    if (!r.ok) { setErrorAcceso(r.error === 'NO_AUTORIZADO' ? mensaje('CREDENCIAL') : r.error === 'REINTENTAR' ? 'Demasiados intentos fallidos. Espera unos minutos.' : mensaje(r.error)); return; }
     setCredencial('');
     await cargarDeNuevo();
   }
