@@ -7,7 +7,7 @@ Cobro sin efectivo para cooperativas escolares, con recarga por CoDi y cumplimie
 
 ## Pruébalo
 
-- **Demo pública:** https://api.nutripey.y4ga.app/tutor (también `/caja` y `/escuela`).
+- **Demo pública:** https://api.nutripey.y4ga.app (portada; pantallas en `/tutor`, `/caja` y `/escuela`).
 - **Cómo probar la recarga real de $0.01 y la demo simulada:** [docs/entrega/instrucciones.md](./docs/entrega/instrucciones.md). La credencial de prueba del modo real se entrega solo en el portal del hackatón.
 - **Descripción y componentes de terceros:** [docs/entrega/descripcion.md](./docs/entrega/descripcion.md) y [docs/entrega/componentes.md](./docs/entrega/componentes.md).
 

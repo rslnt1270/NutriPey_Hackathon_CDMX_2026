@@ -3,7 +3,7 @@
 > Texto para el campo «Instrucciones para probar» del portal (máximo 1000 palabras; este bloque no cuenta).
 > La credencial de prueba NO se guarda en el repositorio: se pega solo en el portal, donde dice `<CREDENCIAL>`.
 
-**Demo pública:** https://api.nutripey.y4ga.app/tutor
+**Demo pública:** https://api.nutripey.y4ga.app (portada con acceso a Tutor, Caja y Escuela)
 **Código:** https://github.com/rslnt1270/NutriPey_Hackathon_CDMX_2026
 
 No necesitas crear cuenta. Funciona en el navegador del teléfono o de la computadora.
