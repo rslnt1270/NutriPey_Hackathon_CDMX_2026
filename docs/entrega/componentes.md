@@ -29,7 +29,9 @@ Usamos agentes de código (Claude Code y Codex) para escribir, revisar y auditar
 
 ## Recursos visuales
 
-- **Clips ilustrativos generados con IA.** Tres planos de 4 s (cocina por la mañana, ventanilla de la cooperativa y pulsera junto al celular del cajero) generados con Google Flow (modelo Omni 1.2 Flash) a partir de prompts del equipo. En el video llevan el rótulo «Recreación ilustrativa · generada con IA». No muestran rostros reconocibles, marcas ni datos reales.
+- **Clips ilustrativos generados con IA.** Tres planos de 4 s (cocina por la mañana, ventanilla de la cooperativa y pulsera junto al celular del cajero) generados con Google Flow (modelo Omni 1.2 Flash) a partir de prompts del equipo. Son recreaciones ilustrativas: no muestran rostros reconocibles, marcas ni datos reales.
 - **Grabación del pago real.** Grabación de pantalla del celular de un integrante durante el pago CoDi de $0.01 del 15 de diciembre de 2026. El titular, la CLABE, el saldo, las cuentas, el folio y el correo están difuminados.
 - **Capturas de la app, cartelas y rótulos.** Hechos por el equipo con la propia app de NutriPey, Playwright y ffmpeg.
-- No se usan música, imágenes de stock ni personajes de terceros.
+- **Música y efectos de sonido.** Pista original compuesta por el equipo con síntesis por código (Python, NumPy y SciPy). No usa muestras ni música de terceros.
+- **Logotipos de terceros.** pey, AI Builders México, Hackatón México y SEDECO CDMX, tomados de hackatonmexico.com y pey.mx. Solo identifican el evento y la integración, y no implican respaldo. CoDi® es marca de Banco de México y aparece como texto.
+- No se usan imágenes de stock ni personajes de terceros.
