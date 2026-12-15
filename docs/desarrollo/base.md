@@ -27,6 +27,10 @@ export TEST_DATABASE_URL=postgresql://nutripey_test@127.0.0.1:55439/nutripey_tes
 
 La autenticación `trust` es exclusivamente para este clúster temporal en loopback; no copiarla a un servidor compartido. Si el puerto está ocupado, elegir otro en todos los comandos. Al terminar: `pg_ctl -D "$TEST_PG_DIR" -m fast -w stop`. Conservar o eliminar solo ese directorio desechable según se necesite.
 
+## Cabeceras de respuesta
+
+`next.config.ts` añade a todas las respuestas `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` y `X-Frame-Options: DENY`. No se define `Content-Security-Policy` todavía: Next inyecta scripts inline y una política mal ajustada rompe las pantallas. Antes de añadirla hay que usar nonces o hashes y probar `/tutor`, `/caja` y `/escuela`.
+
 ## Verificación
 
 ```bash
