@@ -43,3 +43,6 @@ export async function enExclusiva<T>(nombre: string, fn: () => Promise<T>, locks
 
 /** El recuadro del QR solo existe con una recarga PENDIENTE y su código: pagada, vencida o en revisión no dibuja un recuadro vacío (#160). */
 export const mostrarRecuadroQr = (estado: string | undefined, qr: string | null): boolean => estado === 'PENDIENTE' && Boolean(qr);
+
+/** Único monto del modo real: $0.01 MXN. pey no tiene sandbox y el dinero de prueba no se devuelve. */
+export const MONTO_REAL_CENTAVOS = 1;
