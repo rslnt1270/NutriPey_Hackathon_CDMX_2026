@@ -30,6 +30,7 @@ Usamos agentes de código (Claude Code y Codex) para escribir, revisar y auditar
 ## Recursos visuales
 
 - **Clips ilustrativos generados con IA.** Tres planos de 4 s (cocina por la mañana, ventanilla de la cooperativa y pulsera junto al celular del cajero) generados con Google Flow (modelo Omni 1.2 Flash) a partir de prompts del equipo. Son recreaciones ilustrativas: no muestran rostros reconocibles, marcas ni datos reales.
+- **Diseño de las pulseras.** Imágenes de referencia de siete conceptos de pulsera y dos láminas del alojamiento NFC, del material de diseño del equipo. Son conceptos: las pruebas físicas de material, cierre y lectura NFC están pendientes, y así se rotula en el video. El plano de producto de la pulsera de flor se generó con Google Flow a partir de la imagen de referencia del equipo.
 - **Grabación del pago real.** Grabación de pantalla del celular de un integrante durante el pago CoDi de $0.01 del 15 de diciembre de 2026. El titular, la CLABE, el saldo, las cuentas, el folio y el correo están difuminados.
 - **Capturas de la app, cartelas y rótulos.** Hechos por el equipo con la propia app de NutriPey, Playwright y ffmpeg.
 - **Música y efectos de sonido.** Pista instrumental de 60 s generada con ElevenLabs Music v2.5 (a través de Higgsfield) a partir de un prompt del equipo, y extendida por frases de 8 compases para cubrir el video. Los efectos de sonido (acreditación, aprobación, rechazo y pulsera) los sintetizó el equipo con Python, NumPy y SciPy.
