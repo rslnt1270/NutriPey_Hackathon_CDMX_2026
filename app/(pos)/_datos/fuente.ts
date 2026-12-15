@@ -4,7 +4,7 @@ export type Producto = { id: string; nombre: string; precioCentavos: number; azu
 export type AlumnoCaja = { iniciales: string; gradoGrupo: string; saldoCentavos: number };
 
 export const PRODUCTOS: readonly Producto[] = [
-  { id: 'manzana', nombre: 'Manzana', precioCentavos: 700, azucarada: false, categoria: 'Fruta' },
+  { id: 'mandarina', nombre: 'Mandarina', precioCentavos: 700, azucarada: false, categoria: 'Fruta' },
   { id: 'platano', nombre: 'Plátano', precioCentavos: 800, azucarada: false, categoria: 'Fruta' },
   { id: 'agua', nombre: 'Agua natural', precioCentavos: 1_000, azucarada: false, categoria: 'Agua' },
   { id: 'jugo', nombre: 'Jugo de caja', precioCentavos: 1_200, azucarada: true, categoria: 'Bebidas' },

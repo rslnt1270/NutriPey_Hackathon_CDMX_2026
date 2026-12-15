@@ -21,7 +21,7 @@ test('#155: datos corruptos o inválidos se ignoran; registrar rechaza importes 
 
 test('#155: funciones puras: una venta aprobada y un rechazo de Caja se agregan en el reporte al reporte de Escuela; reiniciar vuelve a la base', () => {
   const a = almacen();
-  const venta = aplicar(estadoInicial(6_500), add('manzana'), add('manzana'), 'cobrar', 'pulsera', 'resolver');
+  const venta = aplicar(estadoInicial(6_500), add('mandarina'), add('mandarina'), 'cobrar', 'pulsera', 'resolver');
   assert.deepEqual(movimientosDe(venta), [{ tipo: 'venta', categoria: 'Fruta', centavos: 1_400 }]);
   registrar(a, movimientosDe(venta));
   const jugo = aplicar(estadoInicial(6_500), add('jugo'), 'cobrar', 'pulsera', 'resolver');
