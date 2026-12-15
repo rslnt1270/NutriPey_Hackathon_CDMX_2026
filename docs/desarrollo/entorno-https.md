@@ -278,10 +278,52 @@ Fruta, en otra pestaña y sin recargar. «Reiniciar demo» volvió a $0.00.
 
 **Rollback.** Restaurar `Caddyfile.antes-demo-9e7b9d7` en `/opt/nutripey/Caddyfile`
 escribiendo sobre el mismo archivo (el bind mount depende del inode, no usar `mv`) y
-ejecutar `caddy reload` en el contenedor del proxy. Los contenedores
-`nutripey-demo-tutor-bdca386`, `-5c8cfcf` y `-dd7b3e5` siguen en ejecución.
+ejecutar `caddy reload` en el contenedor del proxy. Tras ese despliegue se retiraron
+los contenedores `nutripey-demo-tutor-5c8cfcf` y `-dd7b3e5`; sigue en ejecución
+`nutripey-demo-tutor-bdca386`.
 
 **No verificado:** NFC ni Android reales; una recarga real de $0.01 acreditada por
 webhook (sigue pendiente en #30); latencia. Caja y Escuela son simuladas: guardan sus
 datos solo en `localStorage` del navegador, sin ledger ni dinero. El ledger y el
 webhook siguen sin probarse de extremo a extremo.
+
+## Evidencia de despliegues posteriores de la demo — 14 y 15 diciembre 2026 (#30, #162)
+
+Mismo procedimiento que el despliegue de `9e7b9d7`: imagen construida con Podman
+desde `git archive` del commit, tar transferido por SSH y comprobado con SHA-256,
+contenedor de solo lectura con `NUTRIPEY_MODO_DEMO=1` en la red
+`nutripey-integration_frontend`, respaldo y validación de Caddy antes de recargar, y
+regla SSH temporal creada y retirada en la misma sesión. La app de integración, su
+base de datos y el webhook no se tocaron. Sin migraciones.
+
+| Commit de `main` | Qué incluye | Contenedor | SHA-256 del tar | Respaldo de Caddy |
+| :--- | :--- | :--- | :--- | :--- |
+| `2d3e0b9` (14 dic) | #145 (carga con marca), #158 (registro anterior), #159 (carril `src/lib`) | `nutripey-demo-2d3e0b9` | `6622605630eb511f21a6469ddd751452dcd07d71d82fb0560bbf00b6abe8ae0b` | `Caddyfile.antes-demo-2d3e0b9` |
+| `b89c355` (15 dic) | #161: el recuadro del QR solo se dibuja con una recarga pendiente (#160) | `nutripey-demo-b89c355` | `f5ffca0a34e321c218bd4c791f13c1acd1b013b82ca14a07cabaea819813a482` | `Caddyfile.antes-demo-b89c355` |
+
+Reglas SSH temporales de estas sesiones: `sgr-04ad2629e71df11be` y
+`sgr-0894848f26934b3cc` (14 dic) y `sgr-06243f38571c4091c` (15 dic). Todas retiradas;
+solo queda la regla administrativa previa.
+
+Prueba de humo pública tras `b89c355`:
+
+```text
+GET  /api/health                  200
+GET  /tutor                       200
+GET  /caja                        200
+GET  /escuela                     200
+POST /api/webhooks/pey sin firma  401
+GET  /api/webhooks/pey            405
+GET  /api/recargas                404 (no expuesta)
+```
+
+Recorrido en navegador sobre la URL pública: en `/tutor` se generó el QR simulado de
+$100.00 y «Simular pago (demo)» llevó el saldo de $45.00 a $145.00 con el mensaje
+«Recarga de $100.00 acreditada» y sin recuadro vacío.
+
+**Rollback.** El contenedor `nutripey-demo-2d3e0b9` (y `-9e7b9d7`) sigue en ejecución.
+Para volver, restaurar el respaldo de Caddy indicado (`Caddyfile.antes-demo-b89c355`)
+sobre `/opt/nutripey/Caddyfile` sin `mv` y ejecutar `caddy reload`.
+
+**No verificado:** NFC ni Android reales; una recarga real de $0.01 acreditada por
+webhook (sigue pendiente en #30); latencia. La demo es simulada y no mueve dinero.

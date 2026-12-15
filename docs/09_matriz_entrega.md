@@ -1,6 +1,6 @@
 # Matriz de entrega para el 15 de diciembre de 2026 (#27)
 
-**Corte:** 15 de diciembre de 2026 (preparado la noche del 14), con `main` en `9e7b9d7`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
+**Corte:** 15 de diciembre de 2026 (preparado la noche del 14), con `main` en `b89c355`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
 
 El estado de los PR se volvió a consultar en GitHub el 14 de diciembre. Desde el corte del 13 solo cambiaron #83, #95 y #101 (ya en `main`) y se sumaron las pantallas simuladas de Caja y Escuela y la marca (#141, #143, #153, #154 y #156). Las demás filas conservan el estado del corte del 13; sus PR no cambiaron en GitHub.
 
@@ -16,7 +16,7 @@ El estado de los PR se volvió a consultar en GitHub el 14 de diciembre. Desde e
 
 ## Qué es real y qué es simulado en la demo desplegada
 
-La demo está en `https://api.nutripey.y4ga.app` (`main` `9e7b9d7`, desplegada el 14 de diciembre; evidencia en #158).
+La demo está en `https://api.nutripey.y4ga.app` (`main` `b89c355`, desplegada el 15 de diciembre; evidencia en `docs/desarrollo/entorno-https.md`). El recuadro vacío del panel del tutor se corrigió en #161 (#160).
 
 | Parte | Real o simulado | Detalle |
 | :--- | :--- | :--- |
