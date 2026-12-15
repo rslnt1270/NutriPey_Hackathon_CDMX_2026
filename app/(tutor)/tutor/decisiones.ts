@@ -40,3 +40,6 @@ export async function consultarPaso(pedir: () => Promise<ResultadoCliente<Consul
 export async function enExclusiva<T>(nombre: string, fn: () => Promise<T>, locks: LockManager | null = globalThis.navigator?.locks ?? null): Promise<T> {
   return locks ? await locks.request(nombre, fn) : fn();
 }
+
+/** El recuadro del QR solo existe con una recarga PENDIENTE y su código: pagada, vencida o en revisión no dibuja un recuadro vacío (#160). */
+export const mostrarRecuadroQr = (estado: string | undefined, qr: string | null): boolean => estado === 'PENDIENTE' && Boolean(qr);
