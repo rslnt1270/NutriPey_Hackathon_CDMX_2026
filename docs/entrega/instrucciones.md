@@ -27,7 +27,7 @@ Para volver, pulsa **«Volver a la demo simulada»**. El acceso dura 6 horas. Pa
 Las pantallas dicen **«Modo demo: datos y pagos simulados»**. Usa pestañas del mismo navegador: la caja y el reporte comparten datos en ese navegador.
 
 1. **Tutor:** en https://api.nutripey.y4ga.app/tutor (sin credencial) elige $20, pulsa **«Generar QR»** y luego **«Simular pago (demo)»**. El saldo pasa de $45.00 a $65.00.
-2. **Caja de la cooperativa:** en https://api.nutripey.y4ga.app/caja agrega una manzana y un agua natural, y pulsa **«Acercar pulsera (simulado)»**. La compra se aprueba. Después agrega un jugo de caja: el tutor bloqueó las bebidas azucaradas y la compra se rechaza con el motivo.
+2. **Caja de la cooperativa:** en https://api.nutripey.y4ga.app/caja agrega una mandarina y un agua natural, y pulsa **«Acercar pulsera (simulado)»**. La compra de $17 se aprueba y el saldo queda en $48. Después agrega un jugo de caja: el tutor bloqueó las bebidas azucaradas y la compra se rechaza con el motivo.
 3. **Escuela:** en https://api.nutripey.y4ga.app/escuela el reporte muestra la venta y el rechazo sin recargar la página. **«Reiniciar demo»** lo deja en cero.
 
 ## 3. Qué verificar en el código
