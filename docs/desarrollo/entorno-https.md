@@ -321,8 +321,8 @@ Recorrido en navegador sobre la URL pública: en `/tutor` se generó el QR simul
 $100.00 y «Simular pago (demo)» llevó el saldo de $45.00 a $145.00 con el mensaje
 «Recarga de $100.00 acreditada» y sin recuadro vacío.
 
-**Rollback.** El contenedor `nutripey-demo-2d3e0b9` (y `-9e7b9d7`) sigue en ejecución.
-Para volver, restaurar el respaldo de Caddy indicado (`Caddyfile.antes-demo-b89c355`)
+**Rollback.** Al terminar el despliegue del 15 de diciembre seguían en ejecución
+`nutripey-demo-2d3e0b9` y `-9e7b9d7` (según `docker ps` en esa sesión). Para volver, restaurar el respaldo de Caddy indicado (`Caddyfile.antes-demo-b89c355`)
 sobre `/opt/nutripey/Caddyfile` sin `mv` y ejecutar `caddy reload`.
 
 **No verificado:** NFC ni Android reales; una recarga real de $0.01 acreditada por

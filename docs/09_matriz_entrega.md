@@ -1,6 +1,6 @@
 # Matriz de entrega para el 15 de diciembre de 2026 (#27)
 
-**Corte:** 15 de diciembre de 2026 (preparado la noche del 14), con `main` en `b89c355`. Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
+**Corte:** 15 de diciembre de 2026 (preparado la noche del 14), con la demo desplegada en `b89c355` (último código funcional de `main`). Este documento dice qué está implementado y qué no. No presenta el prototipo como implementación (#27).
 
 El estado de los PR se volvió a consultar en GitHub el 14 de diciembre. Desde el corte del 13 solo cambiaron #83, #95 y #101 (ya en `main`) y se sumaron las pantallas simuladas de Caja y Escuela y la marca (#141, #143, #153, #154 y #156). Las demás filas conservan el estado del corte del 13; sus PR no cambiaron en GitHub.
 
