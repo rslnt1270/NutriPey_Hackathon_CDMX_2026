@@ -3,7 +3,7 @@
 Cobro sin efectivo para cooperativas escolares, con recarga por CoDi y cumplimiento de la norma de alimentación saludable.
 
 > Proyecto del **Hackatón México 2026** (AI Builders México, SpaceXAI Ambassadors, pey, SEDECO CDMX y Cursor).
-> Estado (15 dic 2026): **recarga CoDi real con pey desplegada en producción**, por $0.01 MXN: pey ya genera el Mensaje de Cobro real y el webhook firmado acredita el saldo en un ledger de doble partida (probado de extremo a extremo con pruebas automatizadas; la verificación con un pago bancario real se registra en #164). La caja (NFC) y el reporte escolar están simulados y rotulados. Detalle requisito por requisito en [docs/09_matriz_entrega.md](./docs/09_matriz_entrega.md).
+> Estado (15 dic 2026): **recarga CoDi real con pey desplegada en producción**, por $0.01 MXN: pey ya genera el Mensaje de Cobro real y el webhook firmado acredita el saldo en un ledger de doble partida (comprobado el 15 de diciembre de 2026 con un pago bancario real: webhook `codi.qr.payment_received` procesado, recarga PAGADA una sola vez y asiento cuadrado; registro en #164). La caja (NFC) y el reporte escolar están simulados y rotulados. Detalle requisito por requisito en [docs/09_matriz_entrega.md](./docs/09_matriz_entrega.md).
 
 ## Pruébalo
 
