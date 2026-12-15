@@ -6,7 +6,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
 import type { AlumnoTutor } from '../_datos/fuente.ts';
 import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago } from './acciones.ts';
-import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, sigueVigente, type ResultadoCliente } from './decisiones.ts';
+import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, mostrarRecuadroQr, sigueVigente, type ResultadoCliente } from './decisiones.ts';
 import { aplicarConsulta, mxn, sigueAbierta } from './estado.ts';
 import { actualizarLecturaSaldo, lecturaInicial } from './lectura-saldo.ts';
 
@@ -215,17 +215,13 @@ export function PanelTutor() {
           <p><button type="button" onClick={() => { setFalla(null); setIntento((n) => n + 1); }}>Reintentar consulta</button></p>
         )}
 
-        {recarga && (
+        {recarga && qr && mostrarRecuadroQr(recarga.estado, qr) && (
           <div style={{ border: '1px solid #dfe3de', borderRadius: 8, padding: 12 }}>
-            {recarga.estado === 'PENDIENTE' && qr && (
-              <>
-                <p>{simulada ? 'Código del QR simulado (en la demo no se escanea):'
-                  : 'Contenido del QR (la imagen escaneable todavía no está disponible):'}</p>
-                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#f6f7f4', padding: 8 }}>{qr}</pre>
-                <p>Vence en {restante(recarga.expiraEn, ahora)}.</p>
-                {simulada && <button type="button" onClick={pagarSimulado}>Simular pago (demo)</button>}
-              </>
-            )}
+            <p>{simulada ? 'Código del QR simulado (en la demo no se escanea):'
+              : 'Contenido del QR (la imagen escaneable todavía no está disponible):'}</p>
+            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#f6f7f4', padding: 8 }}>{qr}</pre>
+            <p>Vence en {restante(recarga.expiraEn, ahora)}.</p>
+            {simulada && <button type="button" onClick={pagarSimulado}>Simular pago (demo)</button>}
           </div>
         )}
       </section>

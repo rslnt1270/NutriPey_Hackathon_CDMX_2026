@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { actualizarLecturaSaldo, lecturaInicial } from '../app/(tutor)/tutor/lectura-saldo.ts';
-import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, sigueVigente } from '../app/(tutor)/tutor/decisiones.ts';
+import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, mostrarRecuadroQr, sigueVigente } from '../app/(tutor)/tutor/decisiones.ts';
 import { CONSULTA_TRAS_VENCER_MS } from '../app/(tutor)/tutor/estado.ts';
 
 // #14: decisiones del panel del tutor (revisión de Codex de #95).
@@ -92,4 +92,12 @@ test('saldo tras la acreditación: el error reemplaza el importe y el reintento 
   assert.deepEqual(confirmado, { estado: 'disponible', id: 3, saldo: saldoActual });
   assert.equal(actualizarLecturaSaldo(confirmado, { tipo: 'fin', id: 1, resultado: { ok: true, valor: saldoOriginal } }), confirmado);
   assert.equal(actualizarLecturaSaldo(confirmado, { tipo: 'fin', id: 2, resultado: { ok: false, error: 'RED' } }), confirmado);
+});
+
+// #160: tras pagar, vencer o pasar a revisión no queda un recuadro vacío.
+test('recuadro del QR: solo con recarga PENDIENTE y código', () => {
+  assert.equal(mostrarRecuadroQr('PENDIENTE', 'DEMO-NUTRIPEY-1'), true);
+  for (const e of ['PAGADA', 'EXPIRADA', 'REVISION', undefined]) assert.equal(mostrarRecuadroQr(e, 'DEMO-NUTRIPEY-1'), false, String(e));
+  assert.equal(mostrarRecuadroQr('PENDIENTE', null), false, 'sin código no hay recuadro');
+  assert.equal(mostrarRecuadroQr('PENDIENTE', ''), false);
 });
