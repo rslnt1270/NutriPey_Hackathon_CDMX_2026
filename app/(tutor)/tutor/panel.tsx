@@ -2,19 +2,21 @@
 import styles from './panel.module.css';
 import { Logo } from '@/src/lib/marca/logo.tsx';
 // Pantalla del tutor (#14): saldo del alumno y recarga CoDi QR.
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import type { ConsultaRecarga } from '@/src/server/pey/recargas.ts';
 import type { AlumnoTutor } from '../_datos/fuente.ts';
-import { cargarPanel, consultarEstado, generarRecarga, leerSaldo, simularPago } from './acciones.ts';
-import { MONTOS_CENTAVOS, MONTO_INICIAL, consultarPaso, enExclusiva, errorDefinitivo, mostrarRecuadroQr, sigueVigente, type ResultadoCliente } from './decisiones.ts';
+import { activarModoReal, cargarPanel, consultarEstado, generarRecarga, leerSaldo, salirModoReal, simularPago } from './acciones.ts';
+import { MONTOS_CENTAVOS, MONTO_INICIAL, MONTO_REAL_CENTAVOS, consultarPaso, enExclusiva, errorDefinitivo, mostrarRecuadroQr, sigueVigente, type ResultadoCliente } from './decisiones.ts';
 import { aplicarConsulta, mxn, sigueAbierta } from './estado.ts';
 import { actualizarLecturaSaldo, lecturaInicial } from './lectura-saldo.ts';
+import { QrImagen } from './qr-imagen.tsx';
 
 const CONSULTA_MS = 3_000;
 
 const MENSAJES: Record<string, string> = {
   SIN_SESION: 'Tu sesión terminó. Vuelve a entrar.',
   NO_AUTORIZADO: 'No tienes acceso a este alumno.',
+  CREDENCIAL: 'La credencial de prueba no es correcta.',
   ENTRADA_INVALIDA: 'Revisa el monto.',
   REINTENTAR: 'El servicio de pagos no respondió. Intenta de nuevo.',
   CODI_NO_DISPONIBLE: 'La cooperativa no puede recibir recargas CoDi por ahora.',
@@ -35,6 +37,10 @@ function restante(expiraEn: string, ahora: number): string {
 export function PanelTutor() {
   const [alumnos, setAlumnos] = useState<AlumnoTutor[] | null>(null);
   const [simulada, setSimulada] = useState(false);
+  const [montos, setMontos] = useState<number[]>([...MONTOS_CENTAVOS]);
+  const [accesoReal, setAccesoReal] = useState(false);
+  const [credencial, setCredencial] = useState('');
+  const [errorAcceso, setErrorAcceso] = useState<string | null>(null);
   const [alumno, setAlumno] = useState<AlumnoTutor | null>(null);
   const [lectura, actualizarSaldo] = useReducer(actualizarLecturaSaldo, lecturaInicial);
   const siguienteLectura = useRef(0);
@@ -80,6 +86,8 @@ export function PanelTutor() {
     const r = await enExclusiva('nutripey-sesion-demo', () => seguro(cargarPanel));
     if (!r.ok) { setError(mensaje(r.error)); return; }
     setAlumnos(r.valor.alumnos); setSimulada(r.valor.simulada);
+    setMontos(r.valor.montosCentavos); setMonto(r.valor.simulada ? MONTO_INICIAL : r.valor.montosCentavos[0]);
+    setAccesoReal(r.valor.accesoRealDisponible);
     if (r.valor.alumnos.length > 0) elegir(r.valor.alumnos[0]);
   }
   useEffect(() => { void cargar(); }, []);
@@ -131,6 +139,27 @@ export function PanelTutor() {
     }
   }
 
+  async function entrarReal(e: FormEvent) {
+    e.preventDefault();
+    setErrorAcceso(null);
+    const r = await seguro(() => activarModoReal(credencial));
+    if (!r.ok) { setErrorAcceso(r.error === 'NO_AUTORIZADO' ? mensaje('CREDENCIAL') : r.error === 'REINTENTAR' ? 'Demasiados intentos fallidos. Espera unos minutos.' : mensaje(r.error)); return; }
+    setCredencial('');
+    await cargarDeNuevo();
+  }
+
+  async function volverASimulada() {
+    await seguro(salirModoReal);
+    await cargarDeNuevo();
+  }
+
+  // Cambia de fuente (simulada ↔ real): se descarta el estado de la anterior.
+  async function cargarDeNuevo() {
+    seleccion.current++; vigente.current = null; recargaVigente.current = null;
+    setAlumno(null); setQr(null); setRecarga(null); setFalla(null); setError(null);
+    await cargar();
+  }
+
   async function pagarSimulado() {
     if (!recarga) return;
     const paso = await consultarPaso(() => seguro(() => simularPago(recarga.recargaId)), actual(), actual, Date.now);
@@ -164,6 +193,12 @@ export function PanelTutor() {
     <main className={styles.panel}>
       <h1 className={styles.marca}><Logo altura={46} /><span>Portal del tutor</span></h1>
       {simulada && <p role="note">Modo demo: datos y pagos simulados.</p>}
+      {!simulada && (
+        <p role="note" style={{ border: '2px solid #c2410c', borderRadius: 8, padding: 8, fontWeight: 700 }}>
+          Modo real de prueba: la recarga es un pago CoDi verdadero de {mxn(MONTO_REAL_CENTAVOS)} a la cooperativa de prueba.{' '}
+          <button type="button" onClick={volverASimulada}>Volver a la demo simulada</button>
+        </p>
+      )}
 
       <label>Alumno{' '}
         <select value={alumno.estudianteId} onChange={(e) => elegir(alumnos.find((x) => x.estudianteId === e.target.value)!)}>
@@ -191,7 +226,7 @@ export function PanelTutor() {
       <section aria-label="Recargar" className={styles.recarga}>
         <h2>Recargar con CoDi</h2>
         <div role="group" aria-label="Monto">
-          {MONTOS_CENTAVOS.map((c) => (
+          {montos.map((c) => (
             <button key={c} type="button" aria-pressed={c === monto} onClick={() => setMonto(c)}
               >{mxn(c)}</button>
           ))}
@@ -217,14 +252,29 @@ export function PanelTutor() {
 
         {recarga && qr && mostrarRecuadroQr(recarga.estado, qr) && (
           <div style={{ border: '1px solid #dfe3de', borderRadius: 8, padding: 12 }}>
+            {!simulada && <QrImagen texto={qr} />}
             <p>{simulada ? 'Código del QR simulado (en la demo no se escanea):'
-              : 'Contenido del QR (la imagen escaneable todavía no está disponible):'}</p>
+              : 'Código del QR en texto, por si tu app no lo escanea:'}</p>
             <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#f6f7f4', padding: 8 }}>{qr}</pre>
             <p>Vence en {restante(recarga.expiraEn, ahora)}.</p>
             {simulada && <button type="button" onClick={pagarSimulado}>Simular pago (demo)</button>}
           </div>
         )}
       </section>
+
+      {accesoReal && (
+        <section aria-label="Acceso de prueba" className={styles.recarga}>
+          <h2>Pago real de prueba</h2>
+          <p>Para jurado: con la credencial de prueba de las instrucciones de entrega, la recarga es un pago CoDi real de {mxn(MONTO_REAL_CENTAVOS)}.</p>
+          <form onSubmit={entrarReal}>
+            <label>Credencial de prueba{' '}
+              <input type="password" value={credencial} onChange={(e) => setCredencial(e.target.value)} autoComplete="off" required maxLength={200} />
+            </label>{' '}
+            <button type="submit">Entrar al modo real</button>
+          </form>
+          {errorAcceso && <p role="alert" style={{ color: '#9b2c1f', fontWeight: 700 }}>{errorAcceso}</p>}
+        </section>
+      )}
     </main>
   );
 }
