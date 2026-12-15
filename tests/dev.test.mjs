@@ -32,8 +32,9 @@ test('next dev sirve la portada sin modificar AGENTS.md', { timeout: 60000 }, as
     assert.equal(response.status, 200);
     assert.match(await response.text(), /NutriPey/);
   } catch (error) {
-    error.message += diagnostic();
-    throw error;
+    // No se muta error.message: en algunos errores es de solo lectura y ocultaba la causa real.
+    const detalle = error instanceof Error ? error.message : String(error);
+    throw new Error(detalle + diagnostic(), { cause: error });
   } finally {
     server.kill('SIGTERM');
     const force = setTimeout(() => server.kill('SIGKILL'), 5000);
