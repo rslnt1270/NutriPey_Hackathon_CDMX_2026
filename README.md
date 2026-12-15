@@ -3,7 +3,13 @@
 Cobro sin efectivo para cooperativas escolares, con recarga por CoDi y cumplimiento de la norma de alimentación saludable.
 
 > Proyecto del **Hackatón México 2026** (AI Builders México, SpaceXAI Ambassadors, pey, SEDECO CDMX y Cursor).
-> Estado: **base de aplicación**. Next.js arranca y dispone de pruebas de humo; Pagos y Campus aún no están implementados. Entrega principal: **12 de diciembre de 2026**; el kickoff del 15 de noviembre es un prototipo previo. Punto de retoma: [docs/07_estado_y_siguientes_pasos.md](./docs/07_estado_y_siguientes_pasos.md).
+> Estado (15 dic 2026): **recarga CoDi real con pey desplegada en producción**, por $0.01 MXN: pey ya genera el Mensaje de Cobro real y el webhook firmado acredita el saldo en un ledger de doble partida (probado de extremo a extremo con pruebas automatizadas; la verificación con un pago bancario real se registra en #164). La caja (NFC) y el reporte escolar están simulados y rotulados. Detalle requisito por requisito en [docs/09_matriz_entrega.md](./docs/09_matriz_entrega.md).
+
+## Pruébalo
+
+- **Demo pública:** https://api.nutripey.y4ga.app/tutor (también `/caja` y `/escuela`).
+- **Cómo probar la recarga real de $0.01 y la demo simulada:** [docs/entrega/instrucciones.md](./docs/entrega/instrucciones.md). La credencial de prueba del modo real se entrega solo en el portal del hackatón.
+- **Descripción y componentes de terceros:** [docs/entrega/descripcion.md](./docs/entrega/descripcion.md) y [docs/entrega/componentes.md](./docs/entrega/componentes.md).
 
 ## Resumen
 
