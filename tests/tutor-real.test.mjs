@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { MONTO_REAL_CENTAVOS, crearFuenteReal, crearLimiteRecargas, configRealDeEntorno, MAX_RECARGAS_HORA, MIN_ENTRE_RECARGAS_MS } from '../app/(tutor)/_datos/fuente-real.ts';
-import { VIGENCIA_ACCESO_REAL_MS, accesoVigente, credencialCorrecta, crearLimitadorFallos, firmarAcceso } from '../app/(tutor)/tutor/acceso-real.ts';
+import { VIGENCIA_ACCESO_REAL_MS, accesoVigente, credencialCorrecta, crearLimitadorFallos, evaluarIntento, firmarAcceso } from '../app/(tutor)/tutor/acceso-real.ts';
 import { rutaDelQr } from '../app/(tutor)/tutor/qr-ruta.ts';
 import { ErrorEntrada, ErrorNoAutorizado, ErrorReintentable } from '../src/server/ledger/index.ts';
 import { crearRecargas } from '../src/server/ledger/recargas.ts';
@@ -54,6 +54,19 @@ test('intentos fallidos: tras el máximo se bloquea hasta que pasa la ventana', 
   assert.equal(l.permitido(), false);
   t += 59_999; assert.equal(l.permitido(), false);
   t += 2; assert.equal(l.permitido(), true);
+});
+
+test('entrada: la credencial correcta pasa aunque el límite esté lleno, y los fallos de otros no bloquean al jurado', () => {
+  let t = T0;
+  const l = crearLimitadorFallos(3, 60_000, () => t);
+  assert.equal(evaluarIntento(l, TOKEN, 'equivocada-0123456789'), 'NO_AUTORIZADO');
+  assert.equal(evaluarIntento(l, TOKEN, 'equivocada-0123456789'), 'NO_AUTORIZADO');
+  assert.equal(evaluarIntento(l, TOKEN, 'equivocada-0123456789'), 'NO_AUTORIZADO');
+  assert.equal(evaluarIntento(l, TOKEN, 'equivocada-0123456789'), 'REINTENTAR', 'el límite frena a quien falla');
+  assert.equal(evaluarIntento(l, TOKEN, TOKEN), 'OK', 'un atacante no puede bloquear a quien conoce la credencial');
+  assert.equal(evaluarIntento(l, undefined, TOKEN), 'REINTENTAR', 'sin configurar nunca pasa');
+  t += 60_001;
+  assert.equal(evaluarIntento(l, TOKEN, 'otra-equivocada-0123'), 'NO_AUTORIZADO', 'la ventana libera');
 });
 
 const UUIDS = { NUTRIPEY_REAL_TUTOR_ID: randomUUID(), NUTRIPEY_REAL_COOPERATIVA_ID: randomUUID(), NUTRIPEY_REAL_ESTUDIANTE_ID: randomUUID() };

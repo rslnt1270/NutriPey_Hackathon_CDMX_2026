@@ -44,3 +44,21 @@ export function crearLimitadorFallos(max: number, ventanaMs: number, ahora: () =
     registrarFallo: () => { vigentes(); fallos.push(ahora()); },
   };
 }
+
+export type ResultadoIntento = 'OK' | 'NO_AUTORIZADO' | 'REINTENTAR';
+
+/**
+ * Decide un intento de entrada. La credencial se comprueba PRIMERO y el límite solo frena los
+ * fallos: así nadie puede bloquear a un jurado con la credencial correcta fallando a propósito
+ * (denegación de servicio), y adivinar una credencial de alta entropía sigue siendo inviable.
+ */
+export function evaluarIntento(
+  limite: { permitido(): boolean; registrarFallo(): void },
+  esperada: string | undefined,
+  recibida: unknown,
+): ResultadoIntento {
+  if (credencialCorrecta(esperada, recibida)) return 'OK';
+  if (!limite.permitido()) return 'REINTENTAR';
+  limite.registrarFallo();
+  return 'NO_AUTORIZADO';
+}

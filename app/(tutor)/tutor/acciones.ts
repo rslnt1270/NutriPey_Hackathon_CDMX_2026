@@ -6,7 +6,7 @@ import { cookies } from 'next/headers';
 import type { ConsultaRecarga, ResultadoRecargaQr } from '@/src/server/pey/recargas.ts';
 import { demoHabilitada, fuenteTutor, type AlumnoRef, type AlumnoTutor, type FuenteTutor, type SaldoAlumno } from '../_datos/fuente.ts';
 import { configRealDeEntorno, crearFuenteReal } from '../_datos/fuente-real.ts';
-import { COOKIE_REAL, VIGENCIA_ACCESO_REAL_MS, accesoVigente, credencialCorrecta, crearLimitadorFallos, firmarAcceso } from './acceso-real.ts';
+import { COOKIE_REAL, VIGENCIA_ACCESO_REAL_MS, accesoVigente, crearLimitadorFallos, evaluarIntento, firmarAcceso } from './acceso-real.ts';
 import { MONTOS_CENTAVOS, MONTO_REAL_CENTAVOS } from './decisiones.ts';
 import { conFuente as ejecutar, type Resultado } from './resultado.ts';
 
@@ -64,7 +64,7 @@ export async function cargarPanel(): Promise<Resultado<PanelCargado>> {
   }), true);
 }
 
-// Intentos fallidos de credencial por proceso: 8 en 10 minutos bloquean hasta que pase la ventana.
+// Intentos fallidos de credencial por proceso: 8 en 10 minutos frenan nuevos fallos (no la credencial correcta).
 const gl = globalThis as typeof globalThis & { __nutripeyFallosReal?: ReturnType<typeof crearLimitadorFallos> };
 const fallosReal = () => (gl.__nutripeyFallosReal ??= crearLimitadorFallos(8, 10 * 60_000));
 
@@ -72,9 +72,8 @@ const fallosReal = () => (gl.__nutripeyFallosReal ??= crearLimitadorFallos(8, 10
 export async function activarModoReal(credencial: string): Promise<Resultado<{ activo: true }>> {
   const real = realConfigurado();
   if (!real) return { ok: false, error: 'SIN_SESION' };
-  const limite = fallosReal();
-  if (!limite.permitido()) return { ok: false, error: 'REINTENTAR' };
-  if (!credencialCorrecta(real.credencial, credencial)) { limite.registrarFallo(); return { ok: false, error: 'NO_AUTORIZADO' }; }
+  const intento = evaluarIntento(fallosReal(), real.credencial, credencial);
+  if (intento !== 'OK') return { ok: false, error: intento };
   (await cookies()).set(COOKIE_REAL, firmarAcceso(real.secreto, Date.now()), {
     httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', path: '/tutor',
     maxAge: Math.floor(VIGENCIA_ACCESO_REAL_MS / 1000),
